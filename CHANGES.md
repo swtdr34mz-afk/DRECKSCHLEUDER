@@ -1,7 +1,9 @@
 # Changes
 
 ## Unreleased
-- [minor] Cleaner drive: 4x oversampling and fewer highs into the clip - far less digital fizz and aliasing in every type
+
+## 1.1.0
+- Cleaner drive: 4x oversampling and fewer highs into the clip - far less digital fizz and aliasing in every type
 - The sub below about 110 Hz goes round the clip in OD, BLUES, GOLD and RODENT: 808s and sub-basses stay solid
 - The level match keeps a little of the loudness the drive adds and moves slower, so nothing pumps
 - THE WEB is calmer at low CHAOS: steadier on a bus
