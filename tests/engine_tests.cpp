@@ -94,7 +94,7 @@ int main()
             setAll(e, v);
             Out o = run(e, a, b);
             CHECK(o.finite, "preset %s not finite", presetName(p));
-            CHECK(o.peak <= 0.708f, "preset %s level %.1f peak %.3f", presetName(p), lvl, o.peak);
+            CHECK(o.peak <= 0.97f, "preset %s level %.1f peak %.3f", presetName(p), lvl, o.peak);
             std::printf("preset %-11s in %.1f: peak %.3f  width %.2f\n", presetName(p), lvl, o.peak, width(o, settle));
         }
 
@@ -112,7 +112,7 @@ int main()
             e.setParam(COLLAPSE, 1);
             e.setParam(LEVEL, 12);
             Out o = run(e, a, b);
-            CHECK(o.finite && o.peak <= 0.708f, "screaming corner %d: peak %.3f", corner, o.peak);
+            CHECK(o.finite && o.peak <= 0.97f, "screaming corner %d: peak %.3f", corner, o.peak);
         }
     }
 
@@ -175,6 +175,46 @@ int main()
         e.setParam(PUSH, 1);
         Out o = run(e, mL, mR);
         CHECK(width(o, settle) < 0.01f, "SPREAD 0 widened a mono input: %.3f", width(o, settle));
+    }
+
+    /* placed by frequency: the highs wider than the mids, the mids wider than the low mids (noise in, mono) */
+    {
+        std::vector<float> a((size_t)(sr * 3)), b(a.size());
+        sig::Rng rn;
+        for (size_t i = 0; i < a.size(); ++i)
+            a[i] = b[i] = 0.2f * rn.next();
+        Engine e;
+        e.prepare(sr, 512);
+        e.setParam(SPREAD, 1);
+        e.setParam(PUSH, 0.8f);
+        e.setParam(CHAOS, 0.0f);
+        Out o = run(e, a, b);
+        auto bandWidthOf = [&](float lo, float hi) {   /* side / mid of the band lo..hi (one-pole band-pass, 2x each) */
+            float ml[2] = {}, mh[2] = {}, sl[2] = {}, sh[2] = {};
+            const float kl = 1.0f - std::exp(-6.2831853f * hi / sr), kh = 1.0f - std::exp(-6.2831853f * lo / sr);
+            double em = 0, es = 0;
+            for (size_t i = 0; i < o.L.size(); ++i) {
+                float m = 0.5f * (o.L[i] + o.R[i]), s = 0.5f * (o.L[i] - o.R[i]);
+                for (int j = 0; j < 2; ++j) {
+                    m = ml[j] += kl * (m - ml[j]);
+                    s = sl[j] += kl * (s - sl[j]);
+                }
+                for (int j = 0; j < 2; ++j) {
+                    mh[j] += kh * (m - mh[j]);
+                    m -= mh[j];
+                    sh[j] += kh * (s - sh[j]);
+                    s -= sh[j];
+                }
+                if (i > settle) {
+                    em += m * m;
+                    es += s * s;
+                }
+            }
+            return (float)std::sqrt(es / std::max(1e-12, em));
+        };
+        const float w1 = bandWidthOf(250, 500), w2 = bandWidthOf(1000, 2000), w3 = bandWidthOf(5000, 10000);
+        std::printf("placed: low mids %.2f, mids %.2f, highs %.2f\n", w1, w2, w3);
+        CHECK(w1 < w2 && w2 < w3 && w3 > 0.5f, "not placed by frequency: %.2f %.2f %.2f", w1, w2, w3);
     }
 
     /* the level match: little drive and full drive within 3 dB of each other */
@@ -274,7 +314,7 @@ int main()
         e.setParam(PUSH, 0.9f);
         e.setParam(CHAOS, 0.8f);
         Out o = run(e, a, b);
-        CHECK(o.finite && o.peak <= 0.708f && o.peak > 0.05f, "rate %.0f: peak %.3f", rate, o.peak);
+        CHECK(o.finite && o.peak <= 0.97f && o.peak > 0.05f, "rate %.0f: peak %.3f", rate, o.peak);
     }
 
     /* no clicks when knobs jump: a sine through, every knob jumping end to end; the step from sample to sample stays

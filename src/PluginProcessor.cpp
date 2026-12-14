@@ -175,7 +175,7 @@ void DreckProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBu
     for (int i = 0; i < NMASS; i++)
         mass[(size_t)i] = engine.massPos(i);
     for (int k = 0; k < NBANDS; k++)
-        pans[(size_t)k] = engine.bandPan(k);
+        pans[(size_t)k] = engine.bandWidth(k);
 }
 
 /* -------------------------------------------------------------------------------------- state --- */

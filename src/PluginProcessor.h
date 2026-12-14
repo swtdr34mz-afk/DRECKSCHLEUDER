@@ -60,7 +60,7 @@ public:
     /* for the panel (written by the audio thread, read by the display) */
     std::atomic<float> meterIn{0.0f}, meterOut{0.0f}, driveNow{0.0f}, widthNow{0.0f};
     std::array<std::atomic<float>, drk::NMASS> mass{};
-    std::array<std::atomic<float>, drk::NBANDS> pans{};
+    std::array<std::atomic<float>, drk::NBANDS> pans{};   /* (each band's width, 0..1) */
     std::atomic<float> uiScale{0.8f};
     std::atomic<bool> uiScaleSet{false};
 

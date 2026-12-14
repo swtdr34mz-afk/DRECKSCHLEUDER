@@ -17,7 +17,7 @@ const Preset PRESETS[] = {
     /* tape first: a soft, wobbly machine that glues a drum bus or a synth line, the drive barely touched */
     {"BANDSALAT",     {0.25f, 0.85f, 0.6f, 0.22f, 0.42f, 0.45f, 0.35f, 0.45f, 1.0f, 0.0f, 1, 0}},
     /* heavy, slow, thick: basslines and kicks smeared into one fat block, the low end kept in the middle */
-    {"SCHLAMM",       {0.6f, 0.6f, 0.15f, 0.72f, 0.33f, 0.92f, 0.22f, 0.3f, 1.0f, 0.0f, 1, 0}},
+    {"SCHLAMM",       {0.55f, 0.85f, 0.15f, 0.45f, 0.4f, 0.95f, 0.22f, 0.35f, 1.0f, 0.0f, 1, 0}},
     /* light masses, a wild web: every hit throws the dirt somewhere else in the stereo field */
     {"ZENTRIFUGE",    {0.75f, 0.4f, 0.3f, 0.65f, 0.6f, 0.25f, 0.82f, 1.0f, 0.85f, 0.0f, 1, 0}},
 };

@@ -2,10 +2,11 @@
  * Copyright (C) 2026 swtdr34mz (DRECKSCHLEUDER) */
 /* DRECKSCHLEUDER: a stereo overdrive pedal with a tape machine in front and a web of masses that moves it.
  *
- *   in -> TAPE (saturation with a little memory, head bump, wow and flutter, the highs lost with AGE)
- *      -> DRIVE (tight low end, a mid hump, an asymmetric clipper; TONE after it)          [both at 2x the rate]
- *      -> SPREAD (the bass below 150 Hz stays mono; the overtones are thrown out to the sides, and past
- *                 about 60 % drive the bands themselves fly apart, placed by the web)
+ *   in -> TAPE (first of all: pre-/de-emphasis round a saturation with a memory, head bump, warmth, wow and flutter)
+ *      -> DRIVE (a modern screamer: the bass goes round it, the rest gets the mid hump and a soft clip, blended in;
+ *                turned up it focuses - a resonant peak round 1 kHz, the dynamics evened out; TONE after it)   [2x rate]
+ *      -> SPREAD (placed by frequency: the bass in the middle, the low mids a little out, the mids halfway, the
+ *                 highs all the way out; further with the drive)
  *      -> automatic level match -> MIX -> LEVEL -> hearing protection -> out
  *
  *   THE WEB   five masses on springs (as in COLLAPSE): every hit in the input pushes them. MASS: their weight
@@ -41,7 +42,7 @@ int paramIndex(const char *id);
 void paramText(int i, float v, char *out, int n);
 
 constexpr int NMASS = 5;
-constexpr int NBANDS = 3;   /* the bands that fly apart (above the mono bass) */
+constexpr int NBANDS = 3;   /* the bands spread out (above the mono bass): low mids, mids, highs */
 
 /* the presets: Init and the SIGNATURE sounds */
 int numPresets();
@@ -64,7 +65,7 @@ class Engine
 
     /* for the panel */
     float massPos(int i) const;       /* -1..1 */
-    float bandPan(int k) const;       /* -1 (left) .. 1 (right) */
+    float bandWidth(int k) const;     /* how far out a band is now: 0 (middle) .. 1 (all the way out) */
     float drive() const;              /* the drive as it is now (PUSH, DRIVE, MASS, COLLAPSE): 0..1 */
     float width() const;              /* how far it is spread now: 0..1 */
     float inLevel() const, outLevel() const;   /* peaks, linear */

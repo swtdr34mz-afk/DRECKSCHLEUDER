@@ -54,8 +54,8 @@ constexpr float PI = 3.14159265358979f, TWO_PI = 6.28318530717959f;
 constexpr int CR = 16;                       /* control rate */
 constexpr int NHB = 47;                      /* the half-band filters' taps (2x up, 2x down) */
 constexpr int OSLAT = NHB - 1;               /* their delay together, at 2x: 46 -> 23 at the host's rate */
-constexpr float CEIL = 0.7f;                 /* -3.1 dBFS */
-constexpr float LIM = 0.66f, KNEE = 0.67f;
+constexpr float CEIL = 0.97f;                /* -0.3 dBFS: only a safety net, it must not squash the kick */
+constexpr float LIM = 0.94f, KNEE = 0.92f;
 
 inline float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 inline float ftanh(float x)
@@ -179,16 +179,22 @@ struct Fifo {
 
 /* one channel's tape and drive, at twice the host's rate */
 struct Channel {
-    Svf bump, mid;
-    OnePole hyst, hfLoss, tight, dc;
+    Svf pre, de, bump, dip, warm, split, hump, focus;
+    OnePole hyst, hfLoss, lfCut, dc;
     WowLine wow;
     float wowPh = 0, flutPh = 0, wowRnd = 0, wowRndT = 0;
     int wowCnt = 0;
     void clear()
     {
+        pre.clear();
+        de.clear();
         bump.clear();
-        mid.clear();
-        hyst.z = hfLoss.z = tight.z = dc.z = 0;
+        dip.clear();
+        warm.clear();
+        split.clear();
+        hump.clear();
+        focus.clear();
+        hyst.z = hfLoss.z = lfCut.z = dc.z = 0;
         wow.clear();
     }
 };
@@ -206,34 +212,38 @@ struct Engine::Impl {
 
     Channel ch[2];
     Svf toneA[2], toneB[2];
-    /* the spread */
-    Svf xo[3];                 /* the mid's crossovers: 150 Hz, 700 Hz, 2.5 kHz */
+    /* the spread: the mid split at 150 Hz, 700 Hz and 2.5 kHz; each band decorrelated out to the sides as wide as
+       its place - the bass in the middle, the low mids a little, the mids halfway, the highs all the way out */
+    Svf xo[3];
     Svf sideHp[2];             /* the side's bass, taken out (24 dB/oct at 160 Hz: the bass stays mono) */
-    Allpass dec[2][3];         /* the decorrelators: one chain per side */
-    /* the dry path waits for the wet (oversampling), then for the limiter */
+    Allpass dec[NBANDS][2][3]; /* per band: one chain for the left, one for the right */
+    /* the level match listens above 60 Hz: the head bump below it is meant to stay */
+    OnePole agcHpIn[2], agcHpWet[2];
     Fifo dryOsL, dryOsR, dryAllL, dryAllR;
 
     /* the web */
-    float x[NMASS] = {}, v[NMASS] = {}, outPos[NMASS] = {}, outPrev[NMASS] = {};
-    float pan[NBANDS] = {}, panS[NBANDS] = {};
+    float x[NMASS] = {}, v[NMASS] = {}, outPos[NMASS] = {};
     float envF = 0, envS = 0;
     float collapseS = 0;
     bool collapseWas = false;
 
     /* smoothed values (targets set at control rate, followed per sample) */
-    float tapeIn = 1, tapeInT = 1, hystAmt = 0, bias = 0, biasT = 0, gain = 1, gainT = 1, wowD = 0, wowDT = 0, flutD = 0,
-          flutDT = 0, webWow = 0, webWowT = 0, harmS = 0, harmT = 0, bandS = 0, bandT = 0, mixS = 1, levelS = 1, onS = 1;
+    float tapeIn = 1, tapeInT = 1, hystAmt = 0, bias = 0, biasT = 0, gain = 1, gainT = 1, blend = 0, blendT = 0, wowD = 0,
+          wowDT = 0, flutD = 0, flutDT = 0, webWow = 0, webWowT = 0, mixS = 1, levelS = 1, onS = 1;
+    float bandW[NBANDS] = {}, bandWT[NBANDS] = {};
+    float pres = 0, presT = 0;
+    float bumpG = 0, warmG = 0, dipG = 0, focusG = 0, humpG = 0;
     float dnNow = 0, widthNow = 0;
     /* the level match */
     float pIn = 0, pWet = 0, agc = 1;
-    /* the hearing protection */
+    /* the safety net */
     float dcL = 0, dcR = 0, dcxL = 0, dcxR = 0, hfL = 0, hfR = 0, hfEnv = 0;
     int LA = 48, laPos = 0;
     std::vector<float> laL, laR;
     float limT = 1, limG = 1, limAtt = 0.08f, limRel = 0.0001f;
 
     int ctl = 0;
-    int quiet = 0;             /* samples of silence in a row */
+    int quiet = 0;
     bool asleep = false;
     float inPk = 0, outPk = 0;
 
@@ -259,21 +269,32 @@ struct Engine::Impl {
     {
         sr = (float)rate;
         osr = 2.0f * sr;
-        for (auto &c : ch)
+        for (auto &c : ch) {
             c.wow.init((int)(0.012f * osr) + 8);
-        const int ap[2][3] = {{113, 337, 521}, {149, 293, 587}};   /* (at 48 kHz: 2.4 .. 12 ms, primes, L and R apart) */
-        for (int s = 0; s < 2; ++s)
-            for (int k = 0; k < 3; ++k)
-                dec[s][k].init((int)std::lround(ap[s][k] * sr / 48000.0f), 0.55f);
+            c.pre.set(3200.0f, 0.6f, osr);
+            c.de.set(3200.0f, 0.6f, osr);
+            c.bump.set(68.0f, 1.1f, osr);
+            c.dip.set(150.0f, 1.4f, osr);
+            c.warm.set(260.0f, 0.55f, osr);
+            c.split.set(240.0f, 0.7071f, osr);
+            c.hump.set(720.0f, 0.75f, osr);
+            c.hyst.set(1500.0f, osr);
+            c.lfCut.set(22.0f, osr);
+            c.dc.set(10.0f, osr);
+        }
+        static const int ap[2][3] = {{113, 337, 521}, {149, 293, 587}};   /* (at 48 kHz, primes, L and R apart) */
+        for (int b = 0; b < NBANDS; ++b)
+            for (int s = 0; s < 2; ++s)
+                for (int k = 0; k < 3; ++k)
+                    dec[b][s][k].init((int)std::lround((ap[s][k] + 37 * b) * sr / 48000.0f), 0.55f);
         xo[0].set(150.0f, 0.7071f, sr);
         xo[1].set(700.0f, 0.7071f, sr);
         xo[2].set(2500.0f, 0.7071f, sr);
         sideHp[0].set(160.0f, 0.5412f, sr);
         sideHp[1].set(160.0f, 1.3066f, sr);
-        for (auto &c : ch) {
-            c.tight.set(90.0f, osr);
-            c.dc.set(12.0f, osr);
-            c.hyst.set(1800.0f, osr);
+        for (int c = 0; c < 2; ++c) {
+            agcHpIn[c].set(60.0f, sr);
+            agcHpWet[c].set(60.0f, sr);
         }
         LA = std::max(8, (int)std::lround(0.001 * sr));
         laL.assign((size_t)LA, 0.0f);
@@ -299,20 +320,22 @@ struct Engine::Impl {
         for (int c = 0; c < 2; ++c) {
             toneA[c].clear();
             toneB[c].clear();
+            agcHpIn[c].z = agcHpWet[c].z = 0;
         }
         for (auto &f : xo)
             f.clear();
         sideHp[0].clear();
         sideHp[1].clear();
-        for (auto &s : dec)
-            for (auto &a : s)
-                a.clear();
+        for (auto &b : dec)
+            for (auto &s : b)
+                for (auto &a : s)
+                    a.clear();
         dryOsL.clear();
         dryOsR.clear();
         dryAllL.clear();
         dryAllR.clear();
         for (int i = 0; i < NMASS; ++i)
-            x[i] = v[i] = outPos[i] = outPrev[i] = 0.0f;
+            x[i] = v[i] = outPos[i] = 0.0f;
         envF = envS = 0;
         pIn = pWet = 0;
         agc = 1;
@@ -331,16 +354,14 @@ struct Engine::Impl {
     float driveAmount() const
     {
         const float push = p[PUSH];
-        float dn = p[DRIVE] * (0.35f + 0.65f * push) + 0.35f * push + 0.12f * p[MASS];
+        const float dn = p[DRIVE] * (0.35f + 0.65f * push) + 0.35f * push + 0.12f * p[MASS];
         return clampf(dn + 0.3f * collapseS, 0.0f, 1.0f);
     }
 
-    /* the control rate: the web, and the targets the per-sample values follow */
     void control(bool jump)
     {
         const float dt = (float)CR / sr;
         const bool col = p[COLLAPSE] >= 0.5f;
-        /* COLLAPSE: in within 30 ms, out over half a second; the moment it is pressed, a kick into the web */
         collapseS += (col ? 1.0f - std::exp(-dt / 0.03f) : 1.0f - std::exp(-dt / 0.5f)) * ((col ? 1.0f : 0.0f) - collapseS);
         if (col && !collapseWas)
             for (int i = 0; i < NMASS; ++i)
@@ -349,17 +370,16 @@ struct Engine::Impl {
 
         const float dn = driveAmount();
         const float chaos = std::max(clampf(p[CHAOS] * (0.55f + 0.45f * (p[PUSH] + 0.5f * dn)), 0.0f, 1.0f), collapseS);
-        const float mass = p[MASS];
+        const float mass = p[MASS], tape = p[TAPE], age = p[AGE], push = p[PUSH];
 
-        /* the web: Duffing springs (they stiffen when stretched far: this is where it turns chaotic), coupled by
-           CHAOS - a chain first, the ring closes, then a star round mass 0, then everyone with everyone */
+        /* the web (as in COLLAPSE): Duffing springs, tied by CHAOS - chain, ring, star, mesh */
         const float f0 = logmap(1.0f - mass, 0.45f, 9.0f), w0 = TWO_PI * f0, w2 = w0 * w0;
         const float zeta = 0.07f + 0.3f * (1.0f - chaos);
         const float ring = smooth01((chaos - 0.15f) / 0.25f), star = smooth01((chaos - 0.4f) / 0.25f),
                     mesh = smooth01((chaos - 0.65f) / 0.25f);
-        /* the push: how far a hit stands out of the level around it (so it works at any input level) */
         const float trans = clampf(envF / (envS + 1e-5f) - 1.15f, 0.0f, 2.5f) * (envS > 1e-4f ? 1.0f : 0.0f);
         const float kick = trans * (0.25f + 2.2f * chaos) * w0;
+        static const float side[NMASS] = {1.0f, -0.8f, 0.6f, -1.0f, 0.75f};
         float F[NMASS];
         for (int i = 0; i < NMASS; ++i) {
             const float xi = x[i];
@@ -374,113 +394,132 @@ struct Engine::Impl {
                     tie(j, star);
             else if (i >= 2 && i < NMASS - 1)
                 tie(0, star);
-            for (int j = 0; j < NMASS; ++j)
-                if (std::abs(j - i) > 1 && !((i == 0 && j == NMASS - 1) || (j == 0 && i == NMASS - 1)) && i != 0 && j != 0)
+            for (int j = 1; j < NMASS; ++j)
+                if (i != 0 && std::abs(j - i) > 1)
                     tie(j, mesh);
-            static const float side[NMASS] = {1.0f, -0.8f, 0.6f, -1.0f, 0.75f};   /* (each mass pushed its own way) */
             f += kick * side[i] * (1.0f + 0.35f * rng.next()) * 40.0f;
-            f += 0.15f * chaos * w2 * rng.next();   /* (a little drift, so it breathes in the quiet) */
+            f += 0.15f * chaos * w2 * rng.next();
             F[i] = f;
         }
         for (int i = 0; i < NMASS; ++i) {
             v[i] = clampf(v[i] + F[i] * dt, -60.0f, 60.0f);
             x[i] = clampf(x[i] + v[i] * dt, -3.0f, 3.0f);
-            outPrev[i] = jump ? ftanh(x[i]) : outPos[i];
             outPos[i] = ftanh(x[i]);
         }
 
-        /* TAPE: hit harder with TAPE (and a little with MASS); its memory (hysteresis); the head bump; the highs lost */
-        const float tape = p[TAPE], age = p[AGE];
-        tapeInT = db(12.0f * tape + 4.0f * mass);
-        hystAmt = 0.35f * tape;
-        for (auto &c : ch) {
-            c.bump.set(80.0f + 20.0f * (1.0f - mass), 0.9f, osr);
-            c.hfLoss.set(logmap(1.0f - 0.7f * age - 0.25f * tape, 5500.0f, 22000.0f), osr);
-            c.mid.set(720.0f, 0.7f, osr);
-        }
-        wowDT = (0.00005f + 0.0011f * age * age) * osr;     /* (samples at 2x) */
+        /* TAPE: first of all a tape machine. Hit harder with TAPE, PUSH and MASS; a little memory (hysteresis);
+           the head bump at 68 Hz with its dip above; warmth round 260 Hz (the chest); the highs lost with AGE */
+        tapeInT = db(2.0f + 12.0f * tape + 2.0f * push + 3.0f * mass);
+        hystAmt = 0.15f + 0.3f * tape;
+        bumpG = db(1.0f + 3.5f * tape + 2.0f * mass) - 1.0f;
+        dipG = db(-0.5f - 1.0f * tape) - 1.0f;
+        warmG = db(1.5f + 2.5f * tape + 1.5f * mass) - 1.0f;
+        for (auto &c : ch)
+            c.hfLoss.set(logmap(1.0f - 0.7f * age - 0.15f * tape, 6000.0f, 24000.0f), osr);
+        wowDT = (0.00005f + 0.0011f * age * age) * osr;
         flutDT = (0.000015f + 0.00012f * age) * osr;
-        webWowT = 0.0006f * chaos * osr;
+        webWowT = 0.0005f * chaos * osr;
 
-        /* DRIVE: 3..45 dB, MASS adds weight; the web leans on it (+-8 dB) and on the clipper's bias */
-        gainT = db(3.0f + 42.0f * dn + 6.0f * mass) * std::exp(0.9f * chaos * outPos[0]);
-        biasT = 0.06f + 0.12f * mass + 0.35f * chaos * outPos[1];
+        /* DRIVE: a modern take on the green screamer. The bass below 240 Hz goes round it, clean (only the tape's
+           saturation); the rest gets the mid hump and a soft symmetric clip, blended in with the drive, so it lays
+           a new carpet over the sound instead of flattening it. Turned up, it focuses: a resonant peak round 1 kHz,
+           the dynamics evened out - as BA-55's filter bank does */
+        gainT = db(2.0f + 30.0f * dn + 5.0f * mass) * std::exp(0.7f * chaos * outPos[0]);
+        biasT = 0.03f + 0.06f * mass + 0.25f * chaos * outPos[1];
+        blendT = clampf(0.2f + 0.85f * dn, 0.0f, 0.9f) * clampf(p[DRIVE] * 3.0f, 0.0f, 1.0f);
+        humpG = 0.35f + 0.55f * dn;
+        focusG = db(3.0f * smooth01((dn - 0.2f) / 0.7f)) - 1.0f;
+        for (auto &c : ch)
+            c.focus.set(900.0f + 300.0f * mass, 0.8f + 1.4f * dn, osr);
 
-        /* TONE: dark .. bright, MASS darkens a little */
-        const float fc = logmap(p[TONE], 1400.0f, 16000.0f) * (1.0f - 0.3f * mass);
+        /* TONE: a tilt - the middle is open; left of it the highs roll off (down to 2.5 kHz), right of it a presence
+           shelf comes up (+5 dB from 3 kHz); MASS darkens a touch */
+        const float t = p[TONE];
+        const float fc = logmap(std::min(1.0f, t * 2.0f), 2500.0f, 21000.0f) * (1.0f - 0.12f * mass);
+        presT = db(10.0f * std::max(0.0f, t - 0.5f)) - 1.0f;
         for (int c = 0; c < 2; ++c) {
-            toneA[c].set(fc, 0.6f, sr);
-            toneB[c].set(fc * 1.15f, 0.55f, sr);
+            toneA[c].set(fc, 0.7071f, sr);
+            toneB[c].set(3000.0f, 0.7071f, sr);
         }
 
-        /* SPREAD: the overtones out to the sides grow with the drive; past ~60 % the bands fly apart too */
-        const float spread = p[SPREAD];
-        harmT = spread * std::pow(dn, 0.8f);
-        bandT = spread * smooth01((dn - 0.55f) / 0.45f) * (0.6f + 0.4f * chaos);
-        static const float fan[NBANDS] = {-0.35f, 0.55f, -0.8f};
-        pan[0] = clampf(fan[0] + 0.7f * outPos[2], -1.0f, 1.0f);
-        pan[1] = clampf(fan[1] + 0.7f * outPos[3], -1.0f, 1.0f);
-        pan[2] = clampf(fan[2] + 0.7f * outPos[4], -1.0f, 1.0f);
+        /* SPREAD: placed by frequency - bass in the middle, low mids a little, mids halfway, highs all the way out;
+           how far grows with the drive; the web breathes in each band's width */
+        const float amt = p[SPREAD] * (0.15f + 0.85f * std::pow(dn, 0.8f));
+        static const float place[NBANDS] = {0.3f, 0.6f, 1.0f};
+        for (int k = 0; k < NBANDS; ++k)
+            bandWT[k] = clampf(amt * place[k] * (1.0f + 0.35f * chaos * outPos[k + 2]), 0.0f, 1.2f);
         if (jump) {
             tapeIn = tapeInT;
             gain = gainT;
             bias = biasT;
+            blend = blendT;
             wowD = wowDT;
             flutD = flutDT;
             webWow = webWowT;
-            harmS = harmT;
-            bandS = bandT;
             for (int k = 0; k < NBANDS; ++k)
-                panS[k] = pan[k];
+                bandW[k] = bandWT[k];
+            pres = presT;
             mixS = p[MIX];
             levelS = db(p[LEVEL]);
             onS = p[ON] >= 0.5f ? 1.0f : 0.0f;
         }
         dnNow = dn;
-        widthNow = clampf(harmT + bandT, 0.0f, 1.0f);
+        widthNow = clampf(amt, 0.0f, 1.0f);
     }
 
     /* one sample of one channel at 2x: tape, wow, drive */
     float runChannel(Channel &c, float in, float webW, int side, float apart)
     {
-        /* the tape: driven into a saturation that remembers a little of where it was (hysteresis) */
-        float s = in * tapeIn;
-        s = s - hystAmt * c.hyst.z;
-        float y = ftanh(s + 0.04f) - ftanh(0.04f);
+        /* the tape: pre-emphasis (the highs lifted before the tape, so they saturate first and come back softer), the
+           saturation with a memory, de-emphasis (the same shelf taken back out) */
+        c.pre.run(in);
+        const float emph = 0.6f + 0.6f * p[TAPE];
+        float s = (in + emph * c.pre.hp) * tapeIn - hystAmt * c.hyst.z;
+        float y = ftanh(s + 0.06f) - ftanh(0.06f);
         c.hyst.lp(y);
-        y /= std::sqrt(tapeIn);   /* (half the gain back: the tape compresses, it doesn't just get louder) */
+        y *= 0.4f / std::max(0.05f, ftanh(tapeIn * 0.4f));     /* (a typical level comes out as loud as it went in: tape compresses, it doesn't just get louder) */
+        c.lfCut.lp(y);
+        y -= c.lfCut.z;                                         /* (below 22 Hz out) */
+        c.de.run(y);
+        y -= emph / (1.0f + emph) * c.de.hp;                    /* (de-emphasis: the lifted highs taken back) */
         c.bump.run(y);
-        y += (db(1.5f + 3.5f * p[TAPE] + 2.0f * p[MASS]) - 1.0f) * c.bump.band();
+        c.dip.run(y);
+        c.warm.run(y);
+        y += bumpG * c.bump.band() + dipG * c.dip.band() + warmG * c.warm.band();
         y = c.hfLoss.lp(y);
-        /* wow (slow, a little random) and flutter, the two sides apart */
+        /* wow and flutter; the two sides two slightly different machines only as far as SPREAD lets them */
         c.wowPh += 0.55f / osr;
         c.flutPh += 6.8f / osr;
         if (c.wowPh >= 1.0f) c.wowPh -= 1.0f;
         if (c.flutPh >= 1.0f) c.flutPh -= 1.0f;
         c.wowRnd += 0.00002f * (c.wowRndT - c.wowRnd);
-        if (++c.wowCnt >= 9000) {   /* (a new random target; the right side wanders off only as far as SPREAD lets it) */
+        if (++c.wowCnt >= 9000) {
             c.wowCnt = 0;
             c.wowRndT = side ? ch[0].wowRndT + apart * (rng.next() - ch[0].wowRndT) : rng.next();
         }
-        /* (the two sides are two slightly different machines only as far as SPREAD goes: at 0 a mono input stays mono) */
         const float off = side * apart;
         const float dly = 8.0f + wowD * (1.0f + std::sin(TWO_PI * (c.wowPh + 0.37f * off)) + 0.6f * c.wowRnd) +
                           flutD * (1.0f + std::sin(TWO_PI * (c.flutPh + 0.29f * off))) +
                           webW * (1.0f + (side ? 1.0f - 2.0f * apart : 1.0f) * 0.8f * outPos[2]);
         y = c.wow.run(y, dly);
-        /* the drive: the low end tightened, a hump in the mids, an asymmetric clipper */
-        float t = c.tight.hp(y);
-        c.mid.run(t);
-        t += 1.1f * c.mid.band();
-        const float u = gain * t + bias;
-        float o = u > 0.0f ? ftanh(u) : ftanh(1.35f * u) * (1.0f / 1.2f);
-        o -= ftanh(bias);
-        return c.dc.hp(o);
+
+        /* the drive: the bass round it, the rest through the hump and the clip, blended in, then the focus */
+        c.split.run(y);
+        const float low = c.split.lp, rest = y - low;
+        c.hump.run(rest);
+        const float pushed = rest + humpG * c.hump.band();
+        constexpr float REF = 0.3f;   /* (the clip's output scaled so a typical level comes out as loud as it went in) */
+        const float norm = REF / std::max(0.05f, ftanh(gain * REF));
+        const float u = gain * pushed + bias;
+        float ts = (ftanh(u) - ftanh(bias)) * norm;
+        float mid = rest + blend * (ts - rest);
+        c.focus.run(mid);
+        mid += focusG * c.focus.band();
+        return c.dc.hp(low + mid);
     }
 
     void process(const float *iL, const float *iR, float *oL, float *oR, int n)
     {
-        /* asleep: silence in for half a second, everything decayed -> silence out, nothing computed */
         float pk = 0.0f;
         for (int i = 0; i < n; ++i)
             pk = std::max(pk, std::max(std::fabs(iL[i]), std::fabs(iR[i])));
@@ -489,7 +528,7 @@ struct Engine::Impl {
             if (!asleep) {
                 reset();
                 asleep = true;
-                quiet = (int)sr;   /* (reset() cleared it) */
+                quiet = (int)sr;
             }
             std::fill(oL, oL + n, 0.0f);
             std::fill(oR, oR + n, 0.0f);
@@ -499,9 +538,8 @@ struct Engine::Impl {
         }
         asleep = false;
 
-        const float ps = 1.0f - std::exp(-1.0f / (0.02f * sr));     /* (20 ms glides) */
+        const float ps = 1.0f - std::exp(-1.0f / (0.02f * sr));
         const float pso = 1.0f - std::exp(-1.0f / (0.02f * osr));
-        const float pan_s = 1.0f - std::exp(-1.0f / (0.008f * sr));
         const float eFa = 1.0f - std::exp(-1.0f / (0.0008f * sr)), eFr = 1.0f - std::exp(-1.0f / (0.03f * sr)),
                     eSa = 1.0f - std::exp(-1.0f / (0.04f * sr)), eSr = 1.0f - std::exp(-1.0f / (0.3f * sr));
         const float pwA = 1.0f - std::exp(-1.0f / (0.35f * sr));
@@ -516,13 +554,12 @@ struct Engine::Impl {
             --ctl;
             const float a = iL[i], b = iR[i];
             ipk = std::max(ipk, std::max(std::fabs(a), std::fabs(b)));
-            /* the web's ears: a fast and a slow envelope of the input */
             const float lvl = std::max(std::fabs(a), std::fabs(b));
             envF += (lvl > envF ? eFa : eFr) * (lvl - envF);
             envS += (lvl > envS ? eSa : eSr) * (lvl - envS);
 
-            /* up to 2x (zero-stuffed, half-band), tape and drive, back down */
             float wl = 0.0f, wr = 0.0f;
+            const float apart = clampf(1.2f * bandW[2] + p[SPREAD] * 0.2f, 0.0f, 1.0f);
             for (int ph = 0; ph < 2; ++ph) {
                 upL[upW] = upL[upW + NHB] = ph == 0 ? 2.0f * a : 0.0f;
                 upR[upW] = upR[upW + NHB] = ph == 0 ? 2.0f * b : 0.0f;
@@ -536,10 +573,10 @@ struct Engine::Impl {
                 tapeIn += (tapeInT - tapeIn) * pso;
                 gain += (gainT - gain) * pso;
                 bias += (biasT - bias) * pso;
+                blend += (blendT - blend) * pso;
                 wowD += (wowDT - wowD) * pso * 0.1f;
                 flutD += (flutDT - flutD) * pso * 0.1f;
                 webWow += (webWowT - webWow) * pso;
-                const float apart = clampf(1.5f * harmS + p[SPREAD] * 0.3f, 0.0f, 1.0f);
                 const float yl = runChannel(ch[0], ul, webWow, 0, apart), yr = runChannel(ch[1], ur, webWow, 1, apart);
                 dnL[dnW] = dnL[dnW + NHB] = yl;
                 dnR[dnW] = dnR[dnW + NHB] = yr;
@@ -552,36 +589,32 @@ struct Engine::Impl {
                     }
                 }
             }
-            /* TONE */
+            pres += (presT - pres) * ps;
             toneA[0].run(wl);
-            toneB[0].run(toneA[0].lp);
             toneA[1].run(wr);
+            toneB[0].run(toneA[0].lp);
             toneB[1].run(toneA[1].lp);
-            wl = toneB[0].lp;
-            wr = toneB[1].lp;
+            wl = toneA[0].lp + pres * toneB[0].hp;
+            wr = toneA[1].lp + pres * toneB[1].hp;
 
-            /* SPREAD: the mid split into the mono bass and three bands; the overtones (the top bands) decorrelated
-               out to the sides; the bands themselves placed by the web (L = M (1 + p), R = M (1 - p): the mono
-               sum never changes); the side's own bass taken out */
-            harmS += (harmT - harmS) * ps;
-            bandS += (bandT - bandS) * ps;
+            /* SPREAD: the mid stays as it is (the mono sum never changes); each band, decorrelated, goes into the side
+               as wide as its place; the side's own bass taken out */
             const float M = 0.5f * (wl + wr);
             float Sd = 0.5f * (wl - wr);
             xo[0].run(M);
             xo[1].run(M);
             xo[2].run(M);
-            const float b1 = xo[1].lp - xo[0].lp, b2 = xo[2].lp - xo[1].lp, b3 = M - xo[2].lp;
-            const float top = b2 + 1.3f * b3;
-            float dA = top, dB = top;
-            for (int k = 0; k < 3; ++k) {
-                dA = dec[0][k].run(dA);
-                dB = dec[1][k].run(dB);
-            }
-            Sd += harmS * 0.6f * (dA - dB);
-            const float bands[NBANDS] = {b1, b2, b3};
+            const float bands[NBANDS] = {xo[1].lp - xo[0].lp, xo[2].lp - xo[1].lp, M - xo[2].lp};
             for (int k = 0; k < NBANDS; ++k) {
-                panS[k] += (pan[k] - panS[k]) * pan_s;
-                Sd += bandS * panS[k] * bands[k];
+                bandW[k] += (bandWT[k] - bandW[k]) * ps;
+                if (bandW[k] < 1e-4f)
+                    continue;
+                float dA = bands[k], dB = bands[k];
+                for (int j = 0; j < 3; ++j) {
+                    dA = dec[k][0][j].run(dA);
+                    dB = dec[k][1][j].run(dB);
+                }
+                Sd += bandW[k] * 0.75f * (dA - dB);
             }
             sideHp[0].run(Sd);
             sideHp[1].run(sideHp[0].hp);
@@ -589,10 +622,11 @@ struct Engine::Impl {
             wl = M + Sd;
             wr = M - Sd;
 
-            /* the level match: the wet as loud as what came in (more drive is more dirt, not more volume) */
+            /* the level match, above 60 Hz (the sub below it, the head bump, is left alone): as loud as what came in */
             const float dA0 = dryOsL.run(a), dB0 = dryOsR.run(b);
-            pIn += pwA * (0.5f * (dA0 * dA0 + dB0 * dB0) - pIn);
-            pWet += pwA * (0.5f * (wl * wl + wr * wr) - pWet);
+            const float ia = agcHpIn[0].hp(dA0), ib = agcHpIn[1].hp(dB0), wa = agcHpWet[0].hp(wl), wb = agcHpWet[1].hp(wr);
+            pIn += pwA * (0.5f * (ia * ia + ib * ib) - pIn);
+            pWet += pwA * (0.5f * (wa * wa + wb * wb) - pWet);
             if (pIn > 1e-7f && pWet > 1e-9f) {
                 const float want = clampf(std::sqrt(pIn / pWet), 0.05f, 2.0f);
                 agc += 0.0004f * (want - agc);
@@ -604,7 +638,7 @@ struct Engine::Impl {
             levelS += (db(p[LEVEL]) - levelS) * ps;
             float ya = (wl * mixS + dA0 * (1.0f - mixS)) * levelS, yb = (wr * mixS + dB0 * (1.0f - mixS)) * levelS;
 
-            /* hearing protection: DC out, shrill highs ridden down, a 1 ms look-ahead limiter, a soft ceiling */
+            /* the safety net: DC out, shrill highs ridden down, a 1 ms look-ahead limiter at -0.5 dBFS, a soft ceiling */
             float ta = dcA * (dcL + ya - dcxL);
             dcxL = ya;
             dcL = ta;
@@ -616,7 +650,7 @@ struct Engine::Impl {
             const float hl = ta - hfL, hr = tb - hfR;
             const float hlev = std::max(std::fabs(hl), std::fabs(hr));
             hfEnv = hlev > hfEnv ? hfEnv + 0.01f * (hlev - hfEnv) : hfEnv * 0.9995f;
-            const float hg = hfEnv > 0.3f ? 0.3f / hfEnv : 1.0f;
+            const float hg = hfEnv > 0.35f ? 0.35f / hfEnv : 1.0f;
             ta = hfL + hl * hg;
             tb = hfR + hr * hg;
             const float pkk = std::max(std::fabs(ta), std::fabs(tb));
@@ -638,12 +672,11 @@ struct Engine::Impl {
             ta = soft(la * limG);
             tb = soft(lb * limG);
 
-            /* ON: the footswitch, a 20 ms crossfade to the untouched input (as late as the wet, so no phase jump) */
             const float dryA = dryAllL.run(a), dryB = dryAllR.run(b);
             onS += ((p[ON] >= 0.5f ? 1.0f : 0.0f) - onS) * ps;
             ta = ta * onS + dryA * (1.0f - onS);
             tb = tb * onS + dryB * (1.0f - onS);
-            if (!std::isfinite(ta) || !std::isfinite(tb)) {   /* broken numbers: silence, a clean restart */
+            if (!std::isfinite(ta) || !std::isfinite(tb)) {
                 reset();
                 ta = tb = 0.0f;
             }
@@ -670,7 +703,7 @@ void Engine::process(const float *inL, const float *inR, float *outL, float *out
 int Engine::latency() const { return OSLAT / 2 + d->LA; }
 bool Engine::sleeping() const { return d->asleep; }
 float Engine::massPos(int i) const { return i >= 0 && i < NMASS ? d->outPos[i] : 0.0f; }
-float Engine::bandPan(int k) const { return k >= 0 && k < NBANDS ? clampf(d->panS[k] * std::min(1.0f, d->bandS * 2.0f), -1.0f, 1.0f) : 0.0f; }
+float Engine::bandWidth(int k) const { return k >= 0 && k < NBANDS ? clampf(d->bandW[k], 0.0f, 1.0f) : 0.0f; }
 float Engine::drive() const { return d->dnNow; }
 float Engine::width() const { return d->widthNow; }
 float Engine::inLevel() const { return d->inPk; }

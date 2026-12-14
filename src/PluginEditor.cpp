@@ -373,7 +373,8 @@ public:
         g.fillEllipse(juce::Rectangle<float>(6.0f, 6.0f).withCentre({mx, lane.getY() + lane.getHeight() * 0.85f}));   /* (the bass, always in the middle) */
         for (int k = 0; k < NBANDS; k++) {
             const float y = lane.getY() + lane.getHeight() * (0.62f - 0.22f * (float)k);
-            g.fillEllipse(juce::Rectangle<float>(5.0f, 5.0f).withCentre({mx + pans[k] * lane.getWidth() * 0.5f, y}));
+            for (float sgn : {-1.0f, 1.0f})   /* (each band as wide as it is now, both sides) */
+                g.fillEllipse(juce::Rectangle<float>(5.0f, 5.0f).withCentre({mx + sgn * pans[k] * lane.getWidth() * 0.5f, y}));
         }
         /* the foot line */
         g.setColour(OLED.withAlpha(0.75f));
