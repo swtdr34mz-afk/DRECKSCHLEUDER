@@ -3,7 +3,7 @@
 /* Listening: the test loop dry, through every program, and a COLLAPSE moment, as WAVs.
  *   build-tests/demo out/ [input.wav: 16-bit stereo, instead of the loop] */
 #include "dreck.h"
-#include "signal.h"
+#include "testloop.h"
 #include <cstdio>
 #include <cstring>
 #include <string>

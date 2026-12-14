@@ -2,7 +2,7 @@
  * Copyright (C) 2026 swtdr34mz (DRECKSCHLEUDER) */
 /* DRECKSCHLEUDER's engine tests (no JUCE):  cmake -S tests -B build-tests && cmake --build build-tests && build-tests/engine_tests */
 #include "dreck.h"
-#include "signal.h"
+#include "testloop.h"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
