@@ -728,10 +728,10 @@ float vnoise(float x, float y, int seed)   /* value noise, 0..1 */
     const float a = hash2(ix, iy, seed), b = hash2(ix + 1, iy, seed), c = hash2(ix, iy + 1, seed), d = hash2(ix + 1, iy + 1, seed);
     return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
+/* (made fresh each time the picture is drawn - never kept in a static: fonts in statics made FL Studio hang on close) */
 juce::Typeface::Ptr stripeFace()
 {
-    static juce::Typeface::Ptr t = juce::Typeface::createSystemTypefaceFor(BinaryData::ArchivoBlackRegular_ttf, BinaryData::ArchivoBlackRegular_ttfSize);
-    return t;
+    return juce::Typeface::createSystemTypefaceFor(BinaryData::ArchivoBlackRegular_ttf, BinaryData::ArchivoBlackRegular_ttfSize);
 }
 }
 

@@ -1,7 +1,7 @@
 # HANDOFF – DRECKSCHLEUDER
 
 Stand: 14.12.2026 abends · Branch `first-version` (PR #1 mit `hold`) · Klang umgebaut (Hörrunde 2/3), Streifen-Logo von Tom abgenommen, 5 Drive-Typen drin.
-Nächster Schritt: Toms Ohr zu Hörrunde 3 (Typen), dann dann Manual auf der Homepage (Slug dreckschleuder) + Tooltips daraus, Homepage-Karte (FX), `hold` weg.
+Release 1.0.0 von Tom freigegeben (14.12. 16:51): PR #1 ohne hold, merged nach grünem Build inkl. Mac. Homepage-Karte + Manual liegen in Homepage-PR #147 (hold) – erst mergen, wenn der Release alle Plattform-Dateien hat. Danach: dann Manual auf der Homepage (Slug dreckschleuder) + Tooltips daraus, Homepage-Karte (FX), `hold` weg.
 
 ## Was es ist
 Erstes Pedal für D4WN: Stereo-Overdrive mit Tape-Stufe davor und dem MASS/CHAOS-Netz aus COLLAPSE.
