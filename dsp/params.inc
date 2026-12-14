@@ -1,5 +1,5 @@
 /* DRECKSCHLEUDER's parameters: P(enum, id, name, min, max, default, kind)
- * kind: C continuous, S switch (0/1). Values are in the units the engine uses. */
+ * kind: C continuous, S switch (0/1), K a choice (0..max, names in TYPE_NAMES). Values are in the units the engine uses. */
 P(PUSH,     "push",     "Push",      0.0f, 1.0f, 0.35f, C)   /* the big one: drive, chaos and spread together */
 /* TAPE: the tape machine in front of the drive */
 P(TAPE,     "tape",     "Tape",      0.0f, 1.0f, 0.5f,  C)   /* how hard the tape is hit: saturation, head bump, glue */
@@ -17,3 +17,5 @@ P(LEVEL,    "level",    "Level",   -24.0f, 12.0f, 0.0f, C)   /* dB, after the au
 /* the footswitches */
 P(ON,       "on",       "On",        0.0f, 1.0f, 1.0f,  S)
 P(COLLAPSE, "collapse", "Collapse",  0.0f, 1.0f, 0.0f,  S)   /* held: the web goes wild */
+/* the drive's type: the four ancestors of every overdrive, and the modern screamer */
+P(TYPE,     "type",     "Type",      0.0f, 4.0f, 0.0f,  K)   /* SCREAM, OD, BLUES, GOLD, RODENT */

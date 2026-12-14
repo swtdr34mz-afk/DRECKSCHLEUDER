@@ -12,7 +12,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout DreckProcessor::createLayout
     for (int i = 0; i < NPARAMS; i++) {
         const ParamDef &d = PARAMS[i];
         juce::ParameterID pid{d.id, 1};
-        if (d.kind == S)
+        if (d.kind == K) {
+            juce::StringArray names;
+            for (auto *n : TYPE_NAMES)
+                names.add(n);
+            layout.add(std::make_unique<juce::AudioParameterChoice>(pid, d.name, names, (int)d.def));
+        } else if (d.kind == S)
             layout.add(std::make_unique<juce::AudioParameterChoice>(pid, d.name, juce::StringArray{"OFF", "ON"}, d.def >= 0.5f ? 1 : 0));
         else
             layout.add(std::make_unique<juce::AudioParameterFloat>(

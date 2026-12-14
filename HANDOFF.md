@@ -1,7 +1,7 @@
 # HANDOFF – DRECKSCHLEUDER
 
-Stand: 14.12.2026 · Branch `first-version` (PR mit `hold`) · Klangkern + GUI stehen, Hörrunde 1 und GUI-Vorschau bei Tom.
-Nächster Schritt: Toms Feedback zu Klang und Optik einarbeiten, dann Manual auf der Homepage (Slug dreckschleuder) + Tooltips daraus, Homepage-Karte (FX), `hold` weg.
+Stand: 14.12.2026 abends · Branch `first-version` (PR #1 mit `hold`) · Klang umgebaut (Hörrunde 2/3), Streifen-Logo von Tom abgenommen, 5 Drive-Typen drin.
+Nächster Schritt: Toms Ohr zu Hörrunde 3 (Typen), dann dann Manual auf der Homepage (Slug dreckschleuder) + Tooltips daraus, Homepage-Karte (FX), `hold` weg.
 
 ## Was es ist
 Erstes Pedal für D4WN: Stereo-Overdrive mit Tape-Stufe davor und dem MASS/CHAOS-Netz aus COLLAPSE.
@@ -16,6 +16,13 @@ TONE) [beides 2x Oversampling, Half-Band 47 Taps] -> SPREAD -> Pegelangleich -> 
 - COLLAPSE: Momentary, Chaos voll, Kick ins Netz, +0.3 Drive; rein 30 ms, raus 0,5 s.
 - ON: Crossfade 20 ms auf das um die Latenz verzögerte Original (sauberer Bypass, Test).
 - Leerlauf: 0,5 s Stille -> schläft, rechnet nichts. CPU ~5 % eines Kerns (Upsampler könnte polyphas werden, halbiert das).
+
+## Stand nach Toms Feedback (14.12.)
+- Klang war „flachbrüstig“: Limiter jetzt nur Notnetz bei -0,3 dBFS (vorher -3 = Kick platt), Pegelangleich ab 60 Hz, Tape mit Pre-/De-Emphasis,
+  Head Bump 68 Hz, Wärme 260 Hz. TONE ist ein Tilt (Mitte offen). Spread fest nach Frequenz: Bass Mitte, tiefe Mitten 0.3, Mitten 0.6, Höhen 1.0.
+- TYPE (5): SCREAM, OD, BLUES, GOLD, RODENT – Drehschalter in OVERDRIVE; Wechsel duckt 8 ms; alle Typen pegelgleich (Test ±4 dB).
+- Logo: gelber Siebdruck-Streifen (Archivo Black, kursiv ausgespart) mittig auf Displayhöhe, Farbe in Flocken abgeplatzt – Tom: „boah geil“.
+  Abgelehnt: 3D-Metallschrift, geprägt/gestanzt, Armee-Schablone, Hot-Rod/70er-Fuzz.
 
 ## Tests (tests/engine_tests.cpp, alle grün)
 Presets endlich und <= -3 dBFS (auch heißer Eingang), Screaming-Ecken mit COLLAPSE, Bass mono (< -24 dB Seite unter 120 Hz, ist -34),

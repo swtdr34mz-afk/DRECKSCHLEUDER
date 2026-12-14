@@ -15,6 +15,8 @@ const ParamDef PARAMS[NPARAMS] = {
 };
 #undef P
 
+const char *const TYPE_NAMES[NTYPES] = {"SCREAM", "OD", "BLUES", "GOLD", "RODENT"};
+
 int paramIndex(const char *id)
 {
     for (int i = 0; i < NPARAMS; ++i)
@@ -31,6 +33,10 @@ void paramText(int i, float v, char *out, int n)
     }
     if (PARAMS[i].kind == S) {
         std::snprintf(out, (size_t)n, "%s", v >= 0.5f ? "ON" : "OFF");
+        return;
+    }
+    if (PARAMS[i].kind == K) {
+        std::snprintf(out, (size_t)n, "%s", TYPE_NAMES[std::max(0, std::min(NTYPES - 1, (int)std::lround(v)))]);
         return;
     }
     if (i == LEVEL) {
@@ -180,7 +186,7 @@ struct Fifo {
 /* one channel's tape and drive, at twice the host's rate */
 struct Channel {
     Svf pre, de, bump, dip, warm, split, hump, focus;
-    OnePole hyst, hfLoss, lfCut, dc;
+    OnePole hyst, hfLoss, lfCut, dc, preHp, ratLp;
     WowLine wow;
     float wowPh = 0, flutPh = 0, wowRnd = 0, wowRndT = 0;
     int wowCnt = 0;
@@ -194,11 +200,13 @@ struct Channel {
         split.clear();
         hump.clear();
         focus.clear();
-        hyst.z = hfLoss.z = lfCut.z = dc.z = 0;
+        hyst.z = hfLoss.z = lfCut.z = dc.z = preHp.z = ratLp.z = 0;
         wow.clear();
     }
 };
 }
+
+enum { SCREAMT = 0, OD = 1, BLUES = 2, GOLD = 3, RODENT = 4 };
 
 struct Engine::Impl {
     float sr = 48000.0f, osr = 96000.0f;
@@ -232,6 +240,8 @@ struct Engine::Impl {
           wowDT = 0, flutD = 0, flutDT = 0, webWow = 0, webWowT = 0, mixS = 1, levelS = 1, onS = 1;
     float bandW[NBANDS] = {}, bandWT[NBANDS] = {};
     float pres = 0, presT = 0;
+    int type = 0;                 /* the drive type running now; a change ducks the wet for a moment, then swaps */
+    float duck = 1.0f, duckT = 1.0f, gain2 = 1, gain2T = 1, gold = 0, goldT = 0, headroom = 0.3f;
     float bumpG = 0, warmG = 0, dipG = 0, focusG = 0, humpG = 0;
     float dnNow = 0, widthNow = 0;
     /* the level match */
@@ -277,7 +287,6 @@ struct Engine::Impl {
             c.dip.set(150.0f, 1.4f, osr);
             c.warm.set(260.0f, 0.55f, osr);
             c.split.set(240.0f, 0.7071f, osr);
-            c.hump.set(720.0f, 0.75f, osr);
             c.hyst.set(1500.0f, osr);
             c.lfCut.set(22.0f, osr);
             c.dc.set(10.0f, osr);
@@ -424,17 +433,40 @@ struct Engine::Impl {
            saturation); the rest gets the mid hump and a soft symmetric clip, blended in with the drive, so it lays
            a new carpet over the sound instead of flattening it. Turned up, it focuses: a resonant peak round 1 kHz,
            the dynamics evened out - as BA-55's filter bank does */
-        gainT = db(2.0f + 30.0f * dn + 5.0f * mass) * std::exp(0.7f * chaos * outPos[0]);
-        biasT = 0.03f + 0.06f * mass + 0.25f * chaos * outPos[1];
-        blendT = clampf(0.2f + 0.85f * dn, 0.0f, 0.9f) * clampf(p[DRIVE] * 3.0f, 0.0f, 1.0f);
-        humpG = 0.35f + 0.55f * dn;
-        focusG = db(3.0f * smooth01((dn - 0.2f) / 0.7f)) - 1.0f;
-        for (auto &c : ch)
+        /* the type: asked for -> duck the wet, swap when it is quiet, come back */
+        const int want = std::max(0, std::min(NTYPES - 1, (int)std::lround(p[TYPE])));
+        if (want != type) {
+            duckT = 0.0f;
+            if (duck < 0.02f || jump) {
+                type = want;
+                for (auto &c : ch) {
+                    c.preHp.z = c.ratLp.z = 0.0f;
+                    c.hump.clear();
+                }
+                duckT = 1.0f;
+            }
+        }
+        const float web = std::exp(0.7f * chaos * outPos[0]);
+        static const float lo[NTYPES] = {2, 4, 1, 0, 8}, span[NTYPES] = {30, 32, 15, 28, 48};   /* (dB) */
+        gainT = db(lo[type] + span[type] * dn + 5.0f * mass) * web;
+        gain2T = db(1.0f + 15.0f * dn + 2.0f * mass);   /* (BLUES: the second stage) */
+        goldT = smooth01(p[DRIVE] * 0.7f + 0.3f * dn);   /* (GOLD: how far the gain has turned the clean down, the dirty up) */
+        headroom = 0.22f + 0.3f * dn;                    /* (GOLD: more gain, more headroom) */
+        biasT = (type == OD ? 0.0f : 0.03f + 0.06f * mass) + 0.25f * chaos * outPos[1];
+        blendT = type == SCREAMT ? clampf(0.2f + 0.85f * dn, 0.0f, 0.9f) * clampf(p[DRIVE] * 3.0f, 0.0f, 1.0f) : 1.0f;
+        static const float humpHz[NTYPES] = {720, 820, 650, 1000, 1000}, preHz[NTYPES] = {20, 320, 70, 380, 55};
+        humpG = type == SCREAMT ? 0.35f + 0.55f * dn : type == OD ? 0.7f + 0.6f * dn : type == BLUES ? 0.15f : type == GOLD ? 0.8f : 0.0f;
+        focusG = db((type == RODENT ? 1.5f : 3.0f) * smooth01((dn - 0.2f) / 0.7f)) - 1.0f;
+        for (auto &c : ch) {
             c.focus.set(900.0f + 300.0f * mass, 0.8f + 1.4f * dn, osr);
+            c.hump.set(humpHz[type], type == OD ? 0.9f : 0.75f, osr);
+            c.preHp.set(preHz[type], osr);
+            c.ratLp.set(logmap(p[TONE], 450.0f, 20000.0f), osr);   /* (RODENT: the FILTER) */
+        }
 
         /* TONE: a tilt - the middle is open; left of it the highs roll off (down to 2.5 kHz), right of it a presence
            shelf comes up (+5 dB from 3 kHz); MASS darkens a touch */
-        const float t = p[TONE];
+        const float t = type == RODENT ? 0.5f : p[TONE];   /* (RODENT: TONE is its own FILTER, before; the tilt stays open) */
         const float fc = logmap(std::min(1.0f, t * 2.0f), 2500.0f, 21000.0f) * (1.0f - 0.12f * mass);
         presT = db(10.0f * std::max(0.0f, t - 0.5f)) - 1.0f;
         for (int c = 0; c < 2; ++c) {
@@ -451,6 +483,9 @@ struct Engine::Impl {
         if (jump) {
             tapeIn = tapeInT;
             gain = gainT;
+            gain2 = gain2T;
+            gold = goldT;
+            duck = duckT;
             bias = biasT;
             blend = blendT;
             wowD = wowDT;
@@ -503,19 +538,69 @@ struct Engine::Impl {
                           webW * (1.0f + (side ? 1.0f - 2.0f * apart : 1.0f) * 0.8f * outPos[2]);
         y = c.wow.run(y, dly);
 
-        /* the drive: the bass round it, the rest through the hump and the clip, blended in, then the focus */
-        c.split.run(y);
-        const float low = c.split.lp, rest = y - low;
-        c.hump.run(rest);
-        const float pushed = rest + humpG * c.hump.band();
-        constexpr float REF = 0.3f;   /* (the clip's output scaled so a typical level comes out as loud as it went in) */
-        const float norm = REF / std::max(0.05f, ftanh(gain * REF));
-        const float u = gain * pushed + bias;
-        float ts = (ftanh(u) - ftanh(bias)) * norm;
-        float mid = rest + blend * (ts - rest);
-        c.focus.run(mid);
-        mid += focusG * c.focus.band();
-        return c.dc.hp(low + mid);
+        return c.dc.hp(drive(c, y)) * duck;
+    }
+
+    /* the five clips, each scaled so a typical level comes out as loud as it went in */
+    static float clipOD(float u) { return u > 0.0f ? 0.9f * ftanh(u * (1.0f / 0.9f)) : 0.5f * ftanh(u * 2.0f); }   /* (2 diodes up, 1 down) */
+    static float clipBlues(float u) { return 1.4f * ftanh(u * (1.0f / 1.4f)); }                                    /* (2+2: soft, late) */
+    static float clipGe(float u, float th) { return u / std::sqrt(1.0f + (u / th) * (u / th)); }                    /* (germanium: no knee) */
+    static float clipRat(float u)                                                                                 /* (hard, symmetric) */
+    {
+        const float a = std::fabs(u), a2 = a * a;
+        return u / std::sqrt(std::sqrt(1.0f + a2 * a2));
+    }
+
+    float drive(Channel &c, float y)
+    {
+        constexpr float REF = 0.3f;
+        const float x = c.preHp.hp(y);
+        switch (type) {
+        case OD: {   /* bass cut first, the mids focused, the feedback clip keeps a little of the clean */
+            c.hump.run(x);
+            const float v = x + humpG * c.hump.band();
+            const float o = (clipOD(gain * v + bias) - clipOD(bias)) * (REF / std::max(0.05f, clipOD(gain * REF))) + 0.08f * v;
+            c.focus.run(o);
+            return o + focusG * c.focus.band();
+        }
+        case BLUES: {   /* two stages: the second leans back when the first is pushed */
+            c.hump.run(x);
+            const float v = x + humpG * c.hump.band();
+            const float s1 = clipBlues(gain * v + bias) - clipBlues(bias);
+            const float g2 = gain2 / (1.0f + 0.6f * std::fabs(s1));
+            const float s2 = clipBlues(g2 * s1 * 0.5f);
+            const float n = REF / std::max(0.05f, clipBlues(gain2 * 0.5f * clipBlues(gain * REF)));
+            const float o = s2 * n;
+            c.focus.run(o);
+            return o + focusG * c.focus.band();
+        }
+        case GOLD: {   /* the clean path (all of it, bass included) and the dirty one, the gain mixing them */
+            c.hump.run(x);
+            const float v = x + humpG * c.hump.band();
+            const float d = (clipGe(gain * v + bias, headroom) - clipGe(bias, headroom)) * (REF / std::max(0.05f, clipGe(gain * REF, headroom)));
+            float o = y * (1.0f - 0.7f * gold) + d * (0.35f + 0.65f * gold);
+            c.focus.run(o);
+            return o + focusG * c.focus.band();
+        }
+        case RODENT: {   /* lots of gain, a hard clip, then the FILTER */
+            const float o = (clipRat(gain * x + bias) - clipRat(bias)) * (REF / std::max(0.05f, clipRat(gain * REF)));
+            const float f = c.ratLp.lp(o);
+            c.focus.run(f);
+            return f + focusG * c.focus.band();
+        }
+        default: {   /* SCREAM: the bass round it, the rest through the hump and the clip, blended in */
+            c.split.run(y);
+            const float low = c.split.lp, rest = y - low;
+            c.hump.run(rest);
+            const float pushed = rest + humpG * c.hump.band();
+            const float norm = REF / std::max(0.05f, ftanh(gain * REF));
+            const float ts = (ftanh(gain * pushed + bias) - ftanh(bias)) * norm;
+            float mid = rest + blend * (ts - rest);
+            c.focus.run(mid);
+            mid += focusG * c.focus.band();
+            return low + mid;
+        }
+        }
     }
 
     void process(const float *iL, const float *iR, float *oL, float *oR, int n)
@@ -540,6 +625,7 @@ struct Engine::Impl {
 
         const float ps = 1.0f - std::exp(-1.0f / (0.02f * sr));
         const float pso = 1.0f - std::exp(-1.0f / (0.02f * osr));
+        const float pdk = 1.0f - std::exp(-1.0f / (0.008f * osr));
         const float eFa = 1.0f - std::exp(-1.0f / (0.0008f * sr)), eFr = 1.0f - std::exp(-1.0f / (0.03f * sr)),
                     eSa = 1.0f - std::exp(-1.0f / (0.04f * sr)), eSr = 1.0f - std::exp(-1.0f / (0.3f * sr));
         const float pwA = 1.0f - std::exp(-1.0f / (0.35f * sr));
@@ -572,6 +658,9 @@ struct Engine::Impl {
                 }
                 tapeIn += (tapeInT - tapeIn) * pso;
                 gain += (gainT - gain) * pso;
+                gain2 += (gain2T - gain2) * pso;
+                gold += (goldT - gold) * pso;
+                duck += (duckT - duck) * pdk;   /* (about 8 ms) */
                 bias += (biasT - bias) * pso;
                 blend += (blendT - blend) * pso;
                 wowD += (wowDT - wowD) * pso * 0.1f;

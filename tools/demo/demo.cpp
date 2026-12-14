@@ -86,5 +86,21 @@ int main(int argc, char **argv)
         std::snprintf(name, sizeof name, "/%02d-%s.wav", p + 1, drk::presetName(p));
         wav(out + name, a, b, sr);
     }
+    /* every drive type, from INIT with the drive at 60 % */
+    for (int t = 0; t < drk::NTYPES; ++t) {
+        drk::Engine e;
+        e.prepare(sr, 512);
+        float v[drk::NPARAMS];
+        drk::presetValues(0, v);
+        for (int i = 0; i < drk::NPARAMS; ++i) e.setParam(i, v[i]);
+        e.setParam(drk::TYPE, (float)t);
+        e.setParam(drk::DRIVE, 0.6f);
+        e.setParam(drk::PUSH, 0.6f);
+        e.reset();
+        std::vector<float> a(L.size()), b(L.size());
+        for (size_t i = 0; i < L.size(); i += 512)
+            e.process(L.data() + i, R.data() + i, a.data() + i, b.data() + i, (int)std::min<size_t>(512, L.size() - i));
+        wav(out + "/type-" + std::to_string(t + 1) + "-" + drk::TYPE_NAMES[t] + ".wav", a, b, sr);
+    }
     return 0;
 }

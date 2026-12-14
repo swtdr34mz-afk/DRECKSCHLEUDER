@@ -3,8 +3,13 @@
 /* DRECKSCHLEUDER: a stereo overdrive pedal with a tape machine in front and a web of masses that moves it.
  *
  *   in -> TAPE (first of all: pre-/de-emphasis round a saturation with a memory, head bump, warmth, wow and flutter)
- *      -> DRIVE (a modern screamer: the bass goes round it, the rest gets the mid hump and a soft clip, blended in;
- *                turned up it focuses - a resonant peak round 1 kHz, the dynamics evened out; TONE after it)   [2x rate]
+ *      -> DRIVE, five types (TYPE)                                                                         [2x rate]
+ *           SCREAM  the modern screamer: the bass goes round it, the rest gets the mid hump and a soft clip, blended in
+ *           OD      the first compact overdrive: the bass cut, the mids focused, three diodes in the feedback (asymmetric)
+ *           BLUES   the blues breaker: two gain stages that lean on each other, four diodes (symmetric, soft)
+ *           GOLD    the centaur: a clean and a dirty path, the gain mixes them; germanium, very soft; more gain, more headroom
+ *           RODENT  all-out terror: lots of gain, hard symmetric diodes; TONE is its FILTER
+ *         turned up, every type focuses (a resonant peak round 1 kHz, the dynamics evened out); TONE after it
  *      -> SPREAD (placed by frequency: the bass in the middle, the low mids a little out, the mids halfway, the
  *                 highs all the way out; further with the drive)
  *      -> automatic level match -> MIX -> LEVEL -> hearing protection -> out
@@ -23,7 +28,9 @@
 
 namespace drk
 {
-enum Kind { C, S };
+enum Kind { C, S, K };
+constexpr int NTYPES = 5;
+extern const char *const TYPE_NAMES[NTYPES];   /* SCREAM, OD, BLUES, GOLD, RODENT */
 
 #define P(e, id, name, mn, mx, def, kind) e,
 enum ParamId {

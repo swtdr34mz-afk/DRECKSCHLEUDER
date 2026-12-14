@@ -217,6 +217,45 @@ int main()
         CHECK(w1 < w2 && w2 < w3 && w3 > 0.5f, "not placed by frequency: %.2f %.2f %.2f", w1, w2, w3);
     }
 
+    /* every drive type: finite, under the ceiling, level-matched; a type change in the middle of the loop: no jump */
+    {
+        float ref = 0;
+        for (int ty = 0; ty < NTYPES; ++ty) {
+            for (float push : {0.2f, 1.0f}) {
+                Engine e;
+                e.prepare(sr, 512);
+                e.setParam(TYPE, (float)ty);
+                e.setParam(PUSH, push);
+                e.setParam(DRIVE, push);
+                e.reset();
+                Out o = run(e, L, R);
+                const float lv = 20.0f * std::log10(rms(o.L, settle * 2) + rms(o.R, settle * 2));
+                if (ty == 0 && push < 0.5f)
+                    ref = lv;
+                std::printf("type %-6s push %.1f: peak %.3f level %+.1f dB\n", TYPE_NAMES[ty], push, o.peak, lv - ref);
+                CHECK(o.finite && o.peak <= 0.97f, "type %s: peak %.3f", TYPE_NAMES[ty], o.peak);
+                CHECK(std::fabs(lv - ref) < 4.0f, "type %s push %.1f: level off by %.1f dB", TYPE_NAMES[ty], push, lv - ref);
+            }
+        }
+        std::vector<float> a((size_t)(sr * 2)), b(a.size());
+        for (size_t i = 0; i < a.size(); ++i)
+            a[i] = b[i] = 0.3f * std::sin(6.2831853f * 110.0f * (float)i / sr);
+        Engine e;
+        e.prepare(sr, 512);
+        Out o;
+        o.L.resize(a.size());
+        o.R.resize(a.size());
+        for (size_t i = 0; i < a.size(); i += 256) {
+            if (i % 9984 == 0)
+                e.setParam(TYPE, (float)((i / 9984) % NTYPES));
+            e.process(a.data() + i, b.data() + i, o.L.data() + i, o.R.data() + i, 256);
+        }
+        float jump = 0;
+        for (size_t i = settle; i + 1 < a.size(); ++i)
+            jump = std::max(jump, std::fabs(o.L[i + 1] - 2 * o.L[i] + o.L[i - 1]));
+        CHECK(jump < 0.35f, "a type change jumps: %.4f", jump);
+    }
+
     /* the level match: little drive and full drive within 3 dB of each other */
     {
         float lv[2];

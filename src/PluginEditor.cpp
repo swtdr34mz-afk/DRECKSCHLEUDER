@@ -19,21 +19,24 @@ constexpr float PI = 3.14159265f;
 constexpr double SHOW_FOR = 1.6;
 /* the pedal's own colours: a dark, muddy olive powder coat, amber light */
 const juce::Colour FACE{0xff2a2822}, PLATE{0xff201e1a}, BAND{0xff514b3e}, AMBER{0xffff8a1c}, OLED{0xffffb44a};
-constexpr float KD = 92.0f, KD_BIG = 150.0f, KD_OUT = 82.0f;   /* the knobs' diameters */
+constexpr float KD = 92.0f, KD_BIG = 150.0f, KD_OUT = 78.0f, KD_DRV = 82.0f;   /* the knobs' diameters */
+const juce::Point<float> TYPE_AT(430, 548);   /* the drive's type switch */
+constexpr float TYPE_R = 62.0f, TYPE_D = 62.0f;
+inline float typeAngle(int t) { return (-80.0f + 40.0f * (float)t) * 3.14159265f / 180.0f; }   /* (from straight up) */
 
 /* the box: its die-cast edge and the face inside */
 const juce::Rectangle<float> ENC(18, 14, 1364, 872), FACEAREA(32, 28, 1336, 844);
 /* the sections: their area and title */
 struct Sec { const char *title; float x0, y0, x1, y1; };
-const Sec SECS[] = {{"TAPE MACHINE", 60, 238, 290, 640}, {"OVERDRIVE", 310, 238, 540, 640}, {"PUSH", 560, 238, 780, 640},
-                    {"THE WEB", 800, 238, 1030, 640}, {"OUTPUT", 1050, 238, 1340, 640}};
+const Sec SECS[] = {{"TAPE MACHINE", 60, 238, 260, 640}, {"OVERDRIVE", 280, 238, 580, 640}, {"PUSH", 600, 238, 820, 640},
+                    {"THE WEB", 840, 238, 1050, 640}, {"OUTPUT", 1070, 238, 1340, 640}};
 inline juce::Rectangle<float> secBox(const Sec &s) { return {s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0}; }
 /* the knobs */
 struct KnobAt { int param; float x, y; const char *name; float d; };
 const KnobAt KNOBS[] = {
-    {TAPE, 175, 362, "TAPE", KD},   {AGE, 175, 540, "AGE", KD},     {DRIVE, 425, 362, "DRIVE", KD}, {TONE, 425, 540, "TONE", KD},
-    {PUSH, 670, 430, "", KD_BIG},   {MASS, 915, 362, "MASS", KD},   {CHAOS, 915, 540, "CHAOS", KD}, {SPREAD, 1195, 362, "SPREAD", KD},
-    {MIX, 1122, 542, "MIX", KD_OUT}, {LEVEL, 1268, 542, "LEVEL", KD_OUT},
+    {TAPE, 160, 362, "TAPE", KD},   {AGE, 160, 540, "AGE", KD},     {DRIVE, 357, 362, "DRIVE", KD_DRV}, {TONE, 503, 362, "TONE", KD_DRV},
+    {PUSH, 710, 430, "", KD_BIG},   {MASS, 945, 362, "MASS", KD},   {CHAOS, 945, 540, "CHAOS", KD}, {SPREAD, 1205, 362, "SPREAD", KD},
+    {MIX, 1132, 542, "MIX", KD_OUT}, {LEVEL, 1278, 542, "LEVEL", KD_OUT},
 };
 /* the display, the encoder, the footswitches (their axis), their LEDs */
 const juce::Rectangle<float> OLED_R(744, 56, 424, 146);
@@ -283,6 +286,74 @@ private:
     int acc = 0;
 };
 
+/* the drive's type: a rotary switch with five positions (click a name, or click/drag/scroll the knob) */
+class TypeSwitch : public juce::Component, public Panel::Live
+{
+public:
+    TypeSwitch(Panel &p) : panel(p), prmp(p.param(TYPE)) {}
+    int current() const { return prmp ? (int)std::lround(prmp->convertFrom0to1(prmp->getValue())) : 0; }
+    juce::Point<float> centre() const { return TYPE_AT - getPosition().toFloat(); }
+    void paint(juce::Graphics &g) override { sui::paintKnob(g, centre(), TYPE_D, typeAngle(shown), 4242u); }
+    void poll() override
+    {
+        const int t = current();
+        if (t != shown) {
+            shown = t;
+            repaint();
+        }
+    }
+    void set(int t)
+    {
+        if (!prmp)
+            return;
+        t = juce::jlimit(0, NTYPES - 1, t);
+        prmp->beginChangeGesture();
+        prmp->setValueNotifyingHost(prmp->convertTo0to1((float)t));
+        prmp->endChangeGesture();
+        panel.touch(TYPE);
+    }
+    void mouseDown(const juce::MouseEvent &e) override
+    {
+        if (hostMenu(*this, e, prmp))
+            return;
+        y0 = e.position.y;
+        moved = false;
+    }
+    void mouseDrag(const juce::MouseEvent &e) override
+    {
+        if (std::abs(e.position.y - y0) > 18.0f) {
+            set(current() + (e.position.y < y0 ? 1 : -1));
+            y0 = e.position.y;
+            moved = true;
+        }
+    }
+    void mouseUp(const juce::MouseEvent &e) override
+    {
+        if (moved || e.mods.isPopupMenu() || !e.mouseWasClicked())
+            return;
+        int best = -1;   /* (a click on a name picks it; on the knob, the next one) */
+        float bd = 22.0f;
+        for (int t = 0; t < NTYPES; t++) {
+            const float a = typeAngle(t);
+            const juce::Point<float> lp(centre().x + std::sin(a) * TYPE_R * 1.22f, centre().y - std::cos(a) * TYPE_R * 1.08f);
+            if (lp.getDistanceFrom(e.position) < bd) {
+                bd = lp.getDistanceFrom(e.position);
+                best = t;
+            }
+        }
+        set(best >= 0 ? best : (current() + 1) % NTYPES);
+    }
+    void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override { set(current() + (w.deltaY > 0 ? 1 : -1)); }
+    swtd::Found tip() const { return {prmp, "TYPE"}; }
+
+private:
+    Panel &panel;
+    juce::RangedAudioParameter *prmp;
+    int shown = -1;
+    float y0 = 0.0f;
+    bool moved = false;
+};
+
 /* the display: the program (or a touched control's value) on top; the web of masses on springs, live, on the left;
    the stereo field on the right: where the three bands sit, how wide it is */
 class Oled : public juce::Component, public Panel::Live
@@ -480,7 +551,7 @@ void Panel::build()
         r->n = 8;
         r->name = "PUSH";
         r->value = [this] { return proc.driveNow.load(); };
-        r->setBounds(juce::Rectangle<int>(150, 22).withCentre({670, 568}));
+        r->setBounds(juce::Rectangle<int>(150, 22).withCentre({710, 568}));
     }
     for (int k = 0; k < 2; k++) {
         auto *r = add<LedRow>();
@@ -493,6 +564,7 @@ void Panel::build()
         r->setBounds(juce::Rectangle<int>(200, 22).withCentre({720, 762 + 40 * k}));
     }
     add<Oled>(*this)->setBounds(OLED_R.toNearestInt());
+    add<TypeSwitch>(*this)->setBounds(juce::Rectangle<float>(TYPE_R * 2.9f, TYPE_R * 2.3f).withCentre(TYPE_AT.translated(0.0f, -10.0f)).toNearestInt());
     add<Encoder>(*this)->setBounds(juce::Rectangle<float>(KD * 1.45f + 18.0f, KD * 1.45f + 18.0f).withCentre(ENC_AT).toNearestInt());
 }
 
@@ -807,12 +879,20 @@ void Panel::renderBackground(juce::Graphics &g)
                        juce::Justification::centred, sui::col::print, 0.12f);
     }
     /* PUSH: what it moves, under the drive LEDs */
-    sui::print(g, "DRIVE + CHAOS + SPREAD", juce::Rectangle<float>(580, 590, 180, 14), 8.5f, juce::Justification::centred, sui::col::printDim, 0.08f);
+    sui::print(g, "DRIVE + CHAOS + SPREAD", juce::Rectangle<float>(620, 590, 180, 14), 9.0f, juce::Justification::centred, sui::col::printDim, 0.08f);
     /* small notes in the sections */
-    sui::print(g, "LIGHT: NERVOUS   HEAVY: DIRTY", juce::Rectangle<float>(800, 612, 230, 12), 9.0f, juce::Justification::centred, sui::col::printDim, 0.06f);
-    sui::print(g, "THE BASS STAYS MONO", juce::Rectangle<float>(1050, 612, 290, 12), 9.0f, juce::Justification::centred, sui::col::printDim, 0.06f);
-    sui::print(g, "WOW + FLUTTER", juce::Rectangle<float>(60, 612, 230, 12), 9.0f, juce::Justification::centred, sui::col::printDim, 0.06f);
-    sui::print(g, "TIGHT LOWS, FAT MIDS", juce::Rectangle<float>(310, 612, 230, 12), 9.0f, juce::Justification::centred, sui::col::printDim, 0.06f);
+    sui::print(g, "LIGHT: NERVOUS   HEAVY: DIRTY", juce::Rectangle<float>(840, 612, 210, 12), 9.0f, juce::Justification::centred, sui::col::printDim, 0.06f);
+    sui::print(g, "THE BASS STAYS MONO", juce::Rectangle<float>(1070, 612, 270, 12), 9.0f, juce::Justification::centred, sui::col::printDim, 0.06f);
+    sui::print(g, "WOW + FLUTTER", juce::Rectangle<float>(60, 612, 200, 12), 9.0f, juce::Justification::centred, sui::col::printDim, 0.06f);
+    /* the type switch: its five positions round it, a tick to each, its name under it */
+    for (int t = 0; t < NTYPES; t++) {
+        const float a = typeAngle(t), sx = std::sin(a), cy = -std::cos(a);
+        g.setColour(sui::col::print.withAlpha(0.8f));
+        g.drawLine(TYPE_AT.x + sx * TYPE_D * 0.56f, TYPE_AT.y + cy * TYPE_D * 0.56f, TYPE_AT.x + sx * TYPE_D * 0.7f, TYPE_AT.y + cy * TYPE_D * 0.7f, 1.4f);
+        const juce::Point<float> lp(TYPE_AT.x + sx * TYPE_R * 1.22f, TYPE_AT.y + cy * TYPE_R * 1.08f - 2.0f);
+        sui::print(g, TYPE_NAMES[t], juce::Rectangle<float>(64, 13).withCentre(lp), 9.5f, juce::Justification::centred, sui::col::print, 0.06f);
+    }
+    sui::print(g, "TYPE", juce::Rectangle<float>(TYPE_AT.x - 60.0f, TYPE_AT.y + 44.0f, 120.0f, 14.0f), 11.5f, juce::Justification::centred, sui::col::print, 0.12f);
     /* the footswitches' names */
     sui::print(g, "ON", juce::Rectangle<float>(FS_ON - 80.0f, FS_LED_Y + 14.0f, 160.0f, 16.0f), 13.0f, juce::Justification::centred, sui::col::print, 0.3f);
     sui::print(g, "BYPASS", juce::Rectangle<float>(FS_ON - 80.0f, FS_LED_Y + 31.0f, 160.0f, 12.0f), 8.0f, juce::Justification::centred, sui::col::printDim, 0.1f);
@@ -847,7 +927,7 @@ void Panel::renderBackground(juce::Graphics &g)
         juce::Random rnd(4711);
         for (int i = 0; i < 170; i++) {
             const juce::Point<float> p(FACEAREA.getX() + rnd.nextFloat() * FACEAREA.getWidth(), FACEAREA.getY() + rnd.nextFloat() * FACEAREA.getHeight());
-            bool onPart = OLED_R.expanded(10.0f).contains(p) || p.getDistanceFrom(ENC_AT) < 60.0f;
+            bool onPart = OLED_R.expanded(10.0f).contains(p) || p.getDistanceFrom(ENC_AT) < 60.0f || p.getDistanceFrom(TYPE_AT) < 45.0f;
             for (auto &k : KNOBS)
                 onPart |= p.getDistanceFrom({k.x, k.y}) < k.d * 0.75f;
             for (float x : {FS_ON, FS_COL})
@@ -889,6 +969,7 @@ DreckEditor::DreckEditor(DreckProcessor &p) : AudioProcessorEditor(&p), proc(p),
         if (auto *k = dynamic_cast<LedRow *>(&c)) return k->tip();
         if (auto *k = dynamic_cast<Encoder *>(&c)) return k->tip();
         if (auto *k = dynamic_cast<Oled *>(&c)) return k->tip();
+        if (auto *k = dynamic_cast<TypeSwitch *>(&c)) return k->tip();
         return {};
     });
 }
