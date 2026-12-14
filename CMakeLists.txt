@@ -67,6 +67,7 @@ juce_add_binary_data(DrkData SOURCES
     fonts/FiraSans-SemiBold.ttf
     fonts/FiraSans-Bold.ttf
     fonts/AnonymousPro-Bold.ttf
+    fonts/ArchivoBlack-Regular.ttf
     res/swtdr34mz-tag.png)
 
 set(DRK_SOURCES

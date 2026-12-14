@@ -632,6 +632,123 @@ void Panel::paint(juce::Graphics &g)
     g.drawImage(bg, getLocalBounds().toFloat(), juce::RectanglePlacement::stretchToFit);
 }
 
+
+/* The stripe: a printed band right through the middle of the display, the name knocked out of it so the coat shows
+   through, as on the classic green overdrives. Screen-printed: flat ink that bites a little unevenly into the coat's
+   grain (the grain shows through), rubbed back at the band's edges and where hands go, a few scratches through it.
+   Drawn straight into the background picture's pixels, after the powder coat. */
+namespace
+{
+const juce::Colour STRIPE{0xffd9a52c};
+constexpr float BAND_Y0 = 96.0f, BAND_Y1 = 162.0f;   /* (centred on the display, y 129) */
+float hash2(int x, int y, int seed)
+{
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)seed * 2246822519u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (float)((h ^ (h >> 16)) & 0xffffff) / 16777215.0f;
+}
+float vnoise(float x, float y, int seed)   /* value noise, 0..1 */
+{
+    const int ix = (int)std::floor(x), iy = (int)std::floor(y);
+    float fx = x - (float)ix, fy = y - (float)iy;
+    fx = fx * fx * (3 - 2 * fx);
+    fy = fy * fy * (3 - 2 * fy);
+    const float a = hash2(ix, iy, seed), b = hash2(ix + 1, iy, seed), c = hash2(ix, iy + 1, seed), d = hash2(ix + 1, iy + 1, seed);
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+}
+juce::Typeface::Ptr stripeFace()
+{
+    static juce::Typeface::Ptr t = juce::Typeface::createSystemTypefaceFor(BinaryData::ArchivoBlackRegular_ttf, BinaryData::ArchivoBlackRegular_ttfSize);
+    return t;
+}
+}
+
+void Panel::printStripe(juce::Graphics &g, float sc)
+{
+    juce::ignoreUnused(g);
+    auto *img = &bg;   /* (the picture being painted: the software renderer has already written the coat into it) */
+    if (img == nullptr || img->isNull())
+        return;
+    const int iw = img->getWidth(), ih = img->getHeight();
+    /* the masks: the band (and its two thin lines), the name, the scratches */
+    juce::Image band(juce::Image::SingleChannel, iw, ih, true), name(juce::Image::SingleChannel, iw, ih, true),
+        scr(juce::Image::SingleChannel, iw, ih, true);
+    {
+        juce::Graphics m(band);
+        m.addTransform(juce::AffineTransform::scale(sc));
+        juce::Path face;
+        face.addRoundedRectangle(FACEAREA, 28.0f);
+        m.reduceClipRegion(face);
+        m.setColour(juce::Colours::white);
+        m.fillRect(juce::Rectangle<float>(0, BAND_Y0, (float)W, BAND_Y1 - BAND_Y0));
+        m.fillRect(juce::Rectangle<float>(0, BAND_Y0 - 9.0f, (float)W, 1.6f));
+        m.fillRect(juce::Rectangle<float>(0, BAND_Y1 + 7.5f, (float)W, 1.6f));
+    }
+    {
+        juce::Graphics m(name);
+        juce::GlyphArrangement ga;
+        ga.addLineOfText(juce::Font(juce::FontOptions(stripeFace()).withHeight(100.0f)).withExtraKerningFactor(0.03f), "DRECKSCHLEUDER", 0, 0);
+        juce::Path p;
+        ga.createPath(p);
+        auto bb = p.getBounds();
+        const juce::Rectangle<float> box(74, BAND_Y0 + 9.0f, 600, BAND_Y1 - BAND_Y0 - 18.0f);
+        const float k = juce::jmin(box.getWidth() / bb.getWidth(), box.getHeight() / bb.getHeight());
+        p.applyTransform(juce::AffineTransform::translation(-bb.getCentreX(), -bb.getCentreY())
+                             .scaled(k)
+                             .sheared(-0.2f, 0.0f)
+                             .translated(box.getCentreX(), box.getCentreY())
+                             .scaled(sc));
+        m.setColour(juce::Colours::white);
+        m.fillPath(p);
+    }
+    {
+        juce::Graphics m(scr);
+        m.addTransform(juce::AffineTransform::scale(sc));
+        juce::Random r(9001);
+        for (int i = 0; i < 46; i++) {
+            const float x = r.nextFloat() * (float)W, y = BAND_Y0 - 10.0f + r.nextFloat() * (BAND_Y1 - BAND_Y0 + 20.0f);
+            const float a = (r.nextFloat() - 0.5f) * 0.6f, len = 15.0f + r.nextFloat() * 110.0f;
+            m.setColour(juce::Colours::white.withAlpha(0.4f + 0.6f * r.nextFloat()));
+            m.drawLine(x, y, x + len * std::cos(a), y + len * std::sin(a), 0.55f);
+        }
+    }
+    juce::Image::BitmapData bd(*img, juce::Image::BitmapData::readWrite), bb(band, juce::Image::BitmapData::readOnly),
+        nb(name, juce::Image::BitmapData::readOnly), sb(scr, juce::Image::BitmapData::readOnly);
+    const int y0 = juce::jmax(0, (int)((BAND_Y0 - 12.0f) * sc)), y1 = juce::jmin(ih, (int)((BAND_Y1 + 12.0f) * sc));
+    /* the coat's mean brightness in the band, for its grain showing through */
+    double sum = 0.0;
+    int cnt = 0;
+    for (int y = y0; y < y1; y += 3)
+        for (int x = 0; x < iw; x += 3) {
+            sum += bd.getPixelColour(x, y).getPerceivedBrightness();
+            ++cnt;
+        }
+    const float mean = (float)juce::jmax(0.02, sum / juce::jmax(1, cnt));
+    const float u = 1.0f / sc;   /* (noise in panel units, the same at any window size) */
+    for (int y = y0; y < y1; y++)
+        for (int x = 0; x < iw; x++) {
+            float cov = bb.getPixelColour(x, y).getFloatAlpha() * (1.0f - nb.getPixelColour(x, y).getFloatAlpha());
+            if (cov <= 0.002f)
+                continue;
+            const float px = (float)x * u, py = (float)y * u;
+            /* the ink's edge bites unevenly; the density varies a touch */
+            if (cov < 0.98f)
+                cov = juce::jlimit(0.0f, 1.0f, (cov - 0.5f + 0.35f * (vnoise(px * 1.3f, py * 1.3f, 3) - 0.5f)) * 2.2f + 0.5f);
+            float dens = 0.9f + 0.08f * vnoise(px * 0.35f, py * 0.35f, 4);
+            /* worn: patches where hands go, and along the band's edges */
+            const float big = vnoise(px / 70.0f, py / 70.0f, 5) * 0.65f + vnoise(px / 14.0f, py / 14.0f, 6) * 0.35f;
+            const float dEdge = juce::jmin(std::abs(py - BAND_Y0), std::abs(py - BAND_Y1));
+            /* (worn ink comes off in flakes with hard edges, never as a soft smudge) */
+            const float edgeWear = dEdge < 3.0f && vnoise(px * 0.45f, py * 0.45f, 7) > 0.5f + 0.15f * dEdge ? 1.0f : 0.0f;
+            const float wear = juce::jlimit(0.0f, 1.0f, (big - 0.68f + 0.07f * (vnoise(px * 0.9f, py * 0.9f, 8) - 0.5f)) * 45.0f) + edgeWear;
+            cov *= dens * (1.0f - juce::jlimit(0.0f, 0.95f, wear)) * (1.0f - 0.9f * sb.getPixelColour(x, y).getFloatAlpha());
+            const auto under = bd.getPixelColour(x, y);
+            const float grain = 0.86f + 0.14f * under.getPerceivedBrightness() / mean;
+            const auto ink = STRIPE.withMultipliedBrightness(juce::jlimit(0.6f, 1.15f, grain));
+            bd.setPixelColour(x, y, under.interpolatedWith(ink, juce::jlimit(0.0f, 1.0f, cov)));
+        }
+}
+
 void Panel::renderBackground(juce::Graphics &g)
 {
     const float sc = bgScale > 0.0f ? bgScale : 1.0f;
@@ -672,27 +789,9 @@ void Panel::renderBackground(juce::Graphics &g)
         g.reduceClipRegion(clip);
         sui::powderCoat(g, FACEAREA, sc, FACE, false);
     }
-    /* the print: the name, its line, the sections' titles */
-    {
-        auto r = juce::Rectangle<float>(70, 64, 640, 70);
-        auto f = sui::font(sui::Face::wide, 40.0f).withExtraKerningFactor(0.16f);
-        juce::GlyphArrangement ga;
-        ga.addLineOfText(f, "DRECKSCHLEUDER", 0.0f, 0.0f);
-        auto bb = ga.getBoundingBox(0, -1, true);
-        const float k = juce::jmin(1.0f, r.getWidth() / bb.getWidth());
-        const float x0 = r.getX() - bb.getX() * k, y0 = r.getCentreY() - bb.getCentreY() * k;
-        for (int i = 0; i < ga.getNumGlyphs(); i++) {
-            juce::Path p;
-            ga.getGlyph(i).createPath(p);
-            p.applyTransform(juce::AffineTransform::scale(k).translated(x0, y0));
-            g.setColour(sui::col::print);
-            if (i < 5)   /* DRECK solid, SCHLEUDER in outline */
-                g.fillPath(p);
-            else
-                g.strokePath(p, juce::PathStrokeType(1.5f));
-        }
-    }
-    sui::print(g, "TAPE  //  OVERDRIVE  //  CHAOS  //  STEREO SPREAD", juce::Rectangle<float>(72, 140, 640, 16), 10.5f,
+    /* the print: the stripe with the name (screen-printed, on the coat), the sections' titles */
+    printStripe(g, sc);
+    sui::print(g, "TAPE  //  OVERDRIVE  //  CHAOS  //  STEREO SPREAD", juce::Rectangle<float>(72, 66, 640, 14), 10.0f,
                juce::Justification::centredLeft, sui::col::printDim, 0.2f);
     for (auto &s : SECS) {
         auto r = secBox(s);

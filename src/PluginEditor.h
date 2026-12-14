@@ -41,6 +41,7 @@ private:
     void timerCallback() override;
     void build();
     void renderBackground(juce::Graphics &);
+    void printStripe(juce::Graphics &, float scale);
     juce::Image bg;
     float bgScale = 0.0f;
     double lastResize = 0.0;
