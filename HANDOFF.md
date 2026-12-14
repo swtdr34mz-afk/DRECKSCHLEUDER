@@ -24,6 +24,15 @@ TONE) [beides 2x Oversampling, Half-Band 47 Taps] -> SPREAD -> Pegelangleich -> 
 - Logo: gelber Siebdruck-Streifen (Archivo Black, kursiv ausgespart) mittig auf Displayhöhe, Farbe in Flocken abgeplatzt – Tom: „boah geil“.
   Abgelehnt: 3D-Metallschrift, geprägt/gestanzt, Armee-Schablone, Hot-Rod/70er-Fuzz.
 
+## 1.1 (Branch sound-1.1-main, PR mit hold bis Tom die A/B-Dateien gehört hat)
+Nach dem Brief eines Kollegen (Profi-Sättigung): geprüft, gemessen, nur Messbares umgebaut. tests/measure + tools/analyse.py:
+Aliasing (5,3-kHz-Sinus, Vollgas) 1.0 → 1.1: SCREAM -22→-38, OD -20→-31, BLUES -28→-40, GOLD -23→-38, RODENT -19→-26 dB.
+Sub (50 Hz) bei mittlerem Drive deutlich sauberer; bei Vollgas OD/RODENT etwas schmutziger (harte Clipper fuzzen den Rest: Charakter).
+Umbau: 4x Oversampling (2 Halbband-Stufen, Latenz 31 + 48), Höhen vor dem Clip -8 dB/danach halb zurück, Sub-Weiche LR4 110 Hz
+um den Clip (nicht SCREAM, OD behält 80 %), Pegelangleich 3/4 in dB über ~1 s, Netz-Modulation sanfter (chaos^1.5).
+Noch offen: Tape-Modell (frequenzabhängige Kompression, echte Hysterese) – erst mit Toms echten WAVs. v0.0.0-Release (vom ersten
+Workflow-Push) muss Tom von Hand löschen; auto-release.yml veröffentlicht 0.0.0 jetzt nie mehr (Vorlage für neue Repos!).
+
 ## Tests (tests/engine_tests.cpp, alle grün)
 Presets endlich und <= -3 dBFS (auch heißer Eingang), Screaming-Ecken mit COLLAPSE, Bass mono (< -24 dB Seite unter 120 Hz, ist -34),
 Breite wächst mit PUSH, SPREAD 0 = Mono bleibt Mono, Pegel gleich bei wenig/viel Drive (±3 dB), Bypass exakt, Schlafen/Aufwachen,

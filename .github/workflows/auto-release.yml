@@ -72,6 +72,8 @@ jobs:
           done
           v=$(ver)
           [ -n "$v" ] || { echo "VERSION is empty"; exit 1; }
+          # (the placeholder of a new repo is never released: the first push of the workflows to main made a v0.0.0)
+          [ "$v" = "0.0.0" ] && { echo "0.0.0 is the placeholder - no release"; exit 0; }
           if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is out already"; exit 0; fi
           awk -v v="$v" '$0 ~ "^## " { on = ($2 == v); next } on' CHANGES.md > notes.md || true
           [ -s notes.md ] || echo "Version $v" > notes.md
