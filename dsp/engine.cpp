@@ -58,8 +58,10 @@ namespace
 {
 constexpr float PI = 3.14159265358979f, TWO_PI = 6.28318530717959f;
 constexpr int CR = 16;                       /* control rate */
-constexpr int NHB = 47;                      /* the half-band filters' taps (2x up, 2x down) */
-constexpr int OSLAT = NHB - 1;               /* their delay together, at 2x: 46 -> 23 at the host's rate */
+/* 4x oversampling in two half-band stages (1.1: 2x left aliases only ~20 dB under the harmonics at full drive):
+   47 taps between 1x and 2x, 33 between 2x and 4x; their delays up and down together: 46 at 2x + 32 at 4x = 31 */
+constexpr int NHB = 47, NHB2 = 33;
+constexpr int OSLAT = 31;                    /* (in the host's samples) */
 constexpr float CEIL = 0.97f;                /* -0.3 dBFS: only a safety net, it must not squash the kick */
 constexpr float LIM = 0.94f, KNEE = 0.92f;
 
@@ -183,10 +185,71 @@ struct Fifo {
     void clear() { std::fill(b.begin(), b.end(), 0.0f); }
 };
 
-/* one channel's tape and drive, at twice the host's rate */
+/* a windowed-sinc half-band (Blackman-Harris), one history per channel; up: one sample in, two out; down: two in, one out */
+template <int N> struct HalfBand {
+    float h[N];
+    float up_[2][2 * N] = {}, dn_[2][2 * N] = {};
+    int uw = 0, dw = 0;
+    HalfBand()
+    {
+        const int M = N - 1;
+        float sum = 0.0f;
+        for (int k = 0; k < N; ++k) {
+            const float t = (float)k - 0.5f * (float)M;
+            const float sinc = t == 0.0f ? 1.0f : std::sin(PI * 0.5f * t) / (PI * 0.5f * t);
+            const float w = 0.35875f - 0.48829f * std::cos(TWO_PI * k / M) + 0.14128f * std::cos(2 * TWO_PI * k / M) -
+                            0.01168f * std::cos(3 * TWO_PI * k / M);
+            h[k] = sinc * w;
+            sum += h[k];
+        }
+        for (float &c : h)
+            c /= sum;
+    }
+    void clear()
+    {
+        std::memset(up_, 0, sizeof up_);
+        std::memset(dn_, 0, sizeof dn_);
+        uw = dw = 0;
+    }
+    void up(float a, float b, float *oa, float *ob)   /* (two samples out per channel) */
+    {
+        for (int ph = 0; ph < 2; ++ph) {
+            up_[0][uw] = up_[0][uw + N] = ph == 0 ? 2.0f * a : 0.0f;
+            up_[1][uw] = up_[1][uw + N] = ph == 0 ? 2.0f * b : 0.0f;
+            uw = uw + 1 == N ? 0 : uw + 1;
+            float sa = 0.0f, sb = 0.0f;
+            const float *ha = up_[0] + uw, *hb = up_[1] + uw;
+            for (int k = 0; k < N; ++k) {
+                sa += ha[k] * h[k];
+                sb += hb[k] * h[k];
+            }
+            oa[ph] = sa;
+            ob[ph] = sb;
+        }
+    }
+    void down(const float *ia, const float *ib, float &oa, float &ob)
+    {
+        for (int ph = 0; ph < 2; ++ph) {
+            dn_[0][dw] = dn_[0][dw + N] = ia[ph];
+            dn_[1][dw] = dn_[1][dw + N] = ib[ph];
+            dw = dw + 1 == N ? 0 : dw + 1;
+        }
+        float sa = 0.0f, sb = 0.0f;
+        const float *ha = dn_[0] + dw, *hb = dn_[1] + dw;
+        for (int k = 0; k < N; ++k) {
+            sa += ha[k] * h[k];
+            sb += hb[k] * h[k];
+        }
+        oa = sa;
+        ob = sb;
+    }
+};
+
+/* one channel's tape and drive, at four times the host's rate */
 struct Channel {
     Svf pre, de, bump, dip, warm, split, hump, focus;
-    OnePole hyst, hfLoss, lfCut, dc, preHp, ratLp;
+    OnePole hyst, hfLoss, lfCut, dc, preHp, ratLp, hfPre, hfPost;
+    Svf subL1, subL2, subH1, subH2;   /* (a Linkwitz-Riley 4th-order split: two Butterworths each way) */
     WowLine wow;
     float wowPh = 0, flutPh = 0, wowRnd = 0, wowRndT = 0;
     int wowCnt = 0;
@@ -200,7 +263,11 @@ struct Channel {
         split.clear();
         hump.clear();
         focus.clear();
-        hyst.z = hfLoss.z = lfCut.z = dc.z = preHp.z = ratLp.z = 0;
+        hyst.z = hfLoss.z = lfCut.z = dc.z = preHp.z = ratLp.z = hfPre.z = hfPost.z = 0;
+        subL1.clear();
+        subL2.clear();
+        subH1.clear();
+        subH2.clear();
         wow.clear();
     }
 };
@@ -214,9 +281,8 @@ struct Engine::Impl {
     Rng rng;
 
     /* the oversampling: a windowed-sinc half-band, cut at a quarter of the doubled rate */
-    float hb[NHB];
-    float upL[2 * NHB] = {}, upR[2 * NHB] = {}, dnL[2 * NHB] = {}, dnR[2 * NHB] = {};
-    int upW = 0, dnW = 0;
+    HalfBand<NHB> osA;    /* 1x <-> 2x */
+    HalfBand<NHB2> osB;   /* 2x <-> 4x */
 
     Channel ch[2];
     Svf toneA[2], toneB[2];
@@ -261,24 +327,12 @@ struct Engine::Impl {
     {
         for (int i = 0; i < NPARAMS; ++i)
             p[i] = PARAMS[i].def;
-        const int M = NHB - 1;
-        float sum = 0.0f;
-        for (int k = 0; k < NHB; ++k) {
-            const float t = (float)k - 0.5f * (float)M;
-            const float sinc = t == 0.0f ? 1.0f : std::sin(PI * 0.5f * t) / (PI * 0.5f * t);
-            const float w = 0.35875f - 0.48829f * std::cos(TWO_PI * k / M) + 0.14128f * std::cos(2 * TWO_PI * k / M) -
-                            0.01168f * std::cos(3 * TWO_PI * k / M);
-            hb[k] = sinc * w;
-            sum += hb[k];
-        }
-        for (float &c : hb)
-            c /= sum;
     }
 
     void prepare(double rate)
     {
         sr = (float)rate;
-        osr = 2.0f * sr;
+        osr = 4.0f * sr;
         for (auto &c : ch) {
             c.wow.init((int)(0.012f * osr) + 8);
             c.pre.set(3200.0f, 0.6f, osr);
@@ -287,6 +341,10 @@ struct Engine::Impl {
             c.dip.set(150.0f, 1.4f, osr);
             c.warm.set(260.0f, 0.55f, osr);
             c.split.set(240.0f, 0.7071f, osr);
+            for (Svf *f : {&c.subL1, &c.subL2, &c.subH1, &c.subH2})
+                f->set(110.0f, 0.7071f, osr);
+            c.hfPre.set(2500.0f, osr);
+            c.hfPost.set(2500.0f, osr);
             c.hyst.set(1500.0f, osr);
             c.lfCut.set(22.0f, osr);
             c.dc.set(10.0f, osr);
@@ -310,20 +368,17 @@ struct Engine::Impl {
         laR.assign((size_t)LA, 0.0f);
         limAtt = 1.0f - std::exp(-4.0f / (float)LA);
         limRel = 1.0f - std::exp(-1.0f / (0.25f * sr));
-        dryOsL.init(OSLAT / 2);
-        dryOsR.init(OSLAT / 2);
-        dryAllL.init(OSLAT / 2 + LA);
-        dryAllR.init(OSLAT / 2 + LA);
+        dryOsL.init(OSLAT);
+        dryOsR.init(OSLAT);
+        dryAllL.init(OSLAT + LA);
+        dryAllR.init(OSLAT + LA);
         reset();
     }
 
     void reset()
     {
-        std::memset(upL, 0, sizeof upL);
-        std::memset(upR, 0, sizeof upR);
-        std::memset(dnL, 0, sizeof dnL);
-        std::memset(dnR, 0, sizeof dnR);
-        upW = dnW = 0;
+        osA.clear();
+        osB.clear();
         for (auto &c : ch)
             c.clear();
         for (int c = 0; c < 2; ++c) {
@@ -446,13 +501,13 @@ struct Engine::Impl {
                 duckT = 1.0f;
             }
         }
-        const float web = std::exp(0.7f * chaos * outPos[0]);
+        const float web = std::exp(0.5f * chaos * std::sqrt(chaos) * outPos[0]);   /* (1.1: gentle at little CHAOS - calm on a bus) */
         static const float lo[NTYPES] = {2, 4, 1, 0, 8}, span[NTYPES] = {30, 32, 15, 28, 48};   /* (dB) */
         gainT = db(lo[type] + span[type] * dn + 5.0f * mass) * web;
         gain2T = db(1.0f + 15.0f * dn + 2.0f * mass);   /* (BLUES: the second stage) */
         goldT = smooth01(p[DRIVE] * 0.7f + 0.3f * dn);   /* (GOLD: how far the gain has turned the clean down, the dirty up) */
         headroom = 0.22f + 0.3f * dn;                    /* (GOLD: more gain, more headroom) */
-        biasT = (type == OD ? 0.0f : 0.03f + 0.06f * mass) + 0.25f * chaos * outPos[1];
+        biasT = (type == OD ? 0.0f : 0.03f + 0.06f * mass) + 0.2f * chaos * std::sqrt(chaos) * outPos[1];
         blendT = type == SCREAMT ? clampf(0.2f + 0.85f * dn, 0.0f, 0.9f) * clampf(p[DRIVE] * 3.0f, 0.0f, 1.0f) : 1.0f;
         static const float humpHz[NTYPES] = {720, 820, 650, 1000, 1000}, preHz[NTYPES] = {20, 320, 70, 380, 55};
         humpG = type == SCREAMT ? 0.35f + 0.55f * dn : type == OD ? 0.7f + 0.6f * dn : type == BLUES ? 0.15f : type == GOLD ? 0.8f : 0.0f;
@@ -551,17 +606,31 @@ struct Engine::Impl {
         return u / std::sqrt(std::sqrt(1.0f + a2 * a2));
     }
 
-    float drive(Channel &c, float y)
+    float drive(Channel &c, float yIn)
     {
         constexpr float REF = 0.3f;
-        const float x = c.preHp.hp(y);
+        constexpr float PRE = 0.6f, POST = 0.45f;   /* (the highs into the clip -8 dB, half of that given back after) */
+        /* the sub (below ~110 Hz) goes round the clip: an 808 stays an 808 (SCREAM has its own split at 240 Hz). The
+           split is a 4th-order Linkwitz-Riley pair: low plus high is the input again (an allpass), 24 dB/oct each way */
+        float sub = 0.0f, y = yIn;
+        if (type != SCREAMT) {
+            c.subL1.run(yIn);
+            c.subL2.run(c.subL1.lp);
+            c.subH1.run(yIn);
+            c.subH2.run(c.subH1.hp);
+            sub = c.subL2.lp;
+            y = c.subH2.hp;
+        }
+        const float yp = y - PRE * c.hfPre.hp(y);   /* (fewer highs into the clip: less fizz, less aliasing) */
+        auto give = [&](float o) { return sub * (type == OD ? 0.8f : 1.0f) + o + POST * c.hfPost.hp(o); };
+        const float x = c.preHp.hp(yp);
         switch (type) {
         case OD: {   /* bass cut first, the mids focused, the feedback clip keeps a little of the clean */
             c.hump.run(x);
             const float v = x + humpG * c.hump.band();
             const float o = (clipOD(gain * v + bias) - clipOD(bias)) * (REF / std::max(0.05f, clipOD(gain * REF))) + 0.08f * v;
             c.focus.run(o);
-            return o + focusG * c.focus.band();
+            return give(o + focusG * c.focus.band());
         }
         case BLUES: {   /* two stages: the second leans back when the first is pushed */
             c.hump.run(x);
@@ -572,7 +641,7 @@ struct Engine::Impl {
             const float n = REF / std::max(0.05f, clipBlues(gain2 * 0.5f * clipBlues(gain * REF)));
             const float o = s2 * n;
             c.focus.run(o);
-            return o + focusG * c.focus.band();
+            return give(o + focusG * c.focus.band());
         }
         case GOLD: {   /* the clean path (all of it, bass included) and the dirty one, the gain mixing them */
             c.hump.run(x);
@@ -580,25 +649,26 @@ struct Engine::Impl {
             const float d = (clipGe(gain * v + bias, headroom) - clipGe(bias, headroom)) * (REF / std::max(0.05f, clipGe(gain * REF, headroom)));
             float o = y * (1.0f - 0.7f * gold) + d * (0.35f + 0.65f * gold);
             c.focus.run(o);
-            return o + focusG * c.focus.band();
+            return give(o + focusG * c.focus.band());
         }
         case RODENT: {   /* lots of gain, a hard clip, then the FILTER */
             const float o = (clipRat(gain * x + bias) - clipRat(bias)) * (REF / std::max(0.05f, clipRat(gain * REF)));
             const float f = c.ratLp.lp(o);
             c.focus.run(f);
-            return f + focusG * c.focus.band();
+            return give(f + focusG * c.focus.band());
         }
         default: {   /* SCREAM: the bass round it, the rest through the hump and the clip, blended in */
             c.split.run(y);
-            const float low = c.split.lp, rest = y - low;
+            const float low = c.split.lp, restIn = y - low;
+            const float rest = restIn - PRE * c.hfPre.hp(restIn);
             c.hump.run(rest);
             const float pushed = rest + humpG * c.hump.band();
             const float norm = REF / std::max(0.05f, ftanh(gain * REF));
             const float ts = (ftanh(gain * pushed + bias) - ftanh(bias)) * norm;
-            float mid = rest + blend * (ts - rest);
+            float mid = restIn + blend * (ts - rest);
             c.focus.run(mid);
             mid += focusG * c.focus.band();
-            return low + mid;
+            return low + mid + blend * POST * c.hfPost.hp(mid);
         }
         }
     }
@@ -628,7 +698,8 @@ struct Engine::Impl {
         const float pdk = 1.0f - std::exp(-1.0f / (0.008f * osr));
         const float eFa = 1.0f - std::exp(-1.0f / (0.0008f * sr)), eFr = 1.0f - std::exp(-1.0f / (0.03f * sr)),
                     eSa = 1.0f - std::exp(-1.0f / (0.04f * sr)), eSr = 1.0f - std::exp(-1.0f / (0.3f * sr));
-        const float pwA = 1.0f - std::exp(-1.0f / (0.35f * sr));
+        const float pwA = 1.0f - std::exp(-1.0f / (1.0f * sr));
+        const float agcA = 1.0f - std::exp(-1.0f / (0.7f * sr));
         const float hfA = 1.0f - std::exp(-TWO_PI * 5000.0f / sr), dcA = std::exp(-TWO_PI * 8.0f / sr);
         float ipk = 0.0f, opk = 0.0f;
 
@@ -646,38 +717,28 @@ struct Engine::Impl {
 
             float wl = 0.0f, wr = 0.0f;
             const float apart = clampf(1.2f * bandW[2] + p[SPREAD] * 0.2f, 0.0f, 1.0f);
-            for (int ph = 0; ph < 2; ++ph) {
-                upL[upW] = upL[upW + NHB] = ph == 0 ? 2.0f * a : 0.0f;
-                upR[upW] = upR[upW + NHB] = ph == 0 ? 2.0f * b : 0.0f;
-                upW = upW + 1 == NHB ? 0 : upW + 1;
-                float ul = 0.0f, ur = 0.0f;
-                const float *hl = upL + upW, *hr = upR + upW;
-                for (int k = 0; k < NHB; ++k) {
-                    ul += hl[k] * hb[k];
-                    ur += hr[k] * hb[k];
+            float a2[2], b2[2], ya2[2], yb2[2];
+            osA.up(a, b, a2, b2);
+            for (int h = 0; h < 2; ++h) {
+                float a4[2], b4[2], ya4[2], yb4[2];
+                osB.up(a2[h], b2[h], a4, b4);
+                for (int q = 0; q < 2; ++q) {
+                    tapeIn += (tapeInT - tapeIn) * pso;
+                    gain += (gainT - gain) * pso;
+                    gain2 += (gain2T - gain2) * pso;
+                    gold += (goldT - gold) * pso;
+                    duck += (duckT - duck) * pdk;   /* (about 8 ms) */
+                    bias += (biasT - bias) * pso;
+                    blend += (blendT - blend) * pso;
+                    wowD += (wowDT - wowD) * pso * 0.1f;
+                    flutD += (flutDT - flutD) * pso * 0.1f;
+                    webWow += (webWowT - webWow) * pso;
+                    ya4[q] = runChannel(ch[0], a4[q], webWow, 0, apart);
+                    yb4[q] = runChannel(ch[1], b4[q], webWow, 1, apart);
                 }
-                tapeIn += (tapeInT - tapeIn) * pso;
-                gain += (gainT - gain) * pso;
-                gain2 += (gain2T - gain2) * pso;
-                gold += (goldT - gold) * pso;
-                duck += (duckT - duck) * pdk;   /* (about 8 ms) */
-                bias += (biasT - bias) * pso;
-                blend += (blendT - blend) * pso;
-                wowD += (wowDT - wowD) * pso * 0.1f;
-                flutD += (flutDT - flutD) * pso * 0.1f;
-                webWow += (webWowT - webWow) * pso;
-                const float yl = runChannel(ch[0], ul, webWow, 0, apart), yr = runChannel(ch[1], ur, webWow, 1, apart);
-                dnL[dnW] = dnL[dnW + NHB] = yl;
-                dnR[dnW] = dnR[dnW + NHB] = yr;
-                dnW = dnW + 1 == NHB ? 0 : dnW + 1;
-                if (ph == 1) {
-                    const float *dl = dnL + dnW, *dr = dnR + dnW;
-                    for (int k = 0; k < NHB; ++k) {
-                        wl += dl[k] * hb[k];
-                        wr += dr[k] * hb[k];
-                    }
-                }
+                osB.down(ya4, yb4, ya2[h], yb2[h]);
             }
+            osA.down(ya2, yb2, wl, wr);
             pres += (presT - pres) * ps;
             toneA[0].run(wl);
             toneA[1].run(wr);
@@ -716,9 +777,11 @@ struct Engine::Impl {
             const float ia = agcHpIn[0].hp(dA0), ib = agcHpIn[1].hp(dB0), wa = agcHpWet[0].hp(wl), wb = agcHpWet[1].hp(wr);
             pIn += pwA * (0.5f * (ia * ia + ib * ib) - pIn);
             pWet += pwA * (0.5f * (wa * wa + wb * wb) - pWet);
+            /* (1.1: not a full match any more - three quarters of the difference in dB, over about a second, so more drive
+               may get a little louder and nothing pumps) */
             if (pIn > 1e-7f && pWet > 1e-9f) {
-                const float want = clampf(std::sqrt(pIn / pWet), 0.05f, 2.0f);
-                agc += 0.0004f * (want - agc);
+                const float want = clampf(std::pow(pIn / pWet, 0.375f), 0.05f, 2.0f);
+                agc += agcA * (want - agc);
             }
             wl *= agc;
             wr *= agc;
@@ -789,7 +852,7 @@ void Engine::setParam(int i, float v)
 }
 float Engine::param(int i) const { return i >= 0 && i < NPARAMS ? d->p[i] : 0.0f; }
 void Engine::process(const float *inL, const float *inR, float *outL, float *outR, int n) { d->process(inL, inR, outL, outR, n); }
-int Engine::latency() const { return OSLAT / 2 + d->LA; }
+int Engine::latency() const { return OSLAT + d->LA; }
 bool Engine::sleeping() const { return d->asleep; }
 float Engine::massPos(int i) const { return i >= 0 && i < NMASS ? d->outPos[i] : 0.0f; }
 float Engine::bandWidth(int k) const { return k >= 0 && k < NBANDS ? clampf(d->bandW[k], 0.0f, 1.0f) : 0.0f; }
