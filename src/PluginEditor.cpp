@@ -961,7 +961,8 @@ DreckEditor::DreckEditor(DreckProcessor &p) : AudioProcessorEditor(&p), proc(p),
     setSize((int)std::lround(W * sc.start), (int)std::lround(H * sc.start));
     help.withManual(kManual, juce::String::fromUTF8("DRECKSCHLEUDER"));
     addAndMakeVisible(help);
-    help.place(0.955f, 0.215f, 0.02f);
+    help.kofiSide(-1);   /* Ko-fi between PROGRAM and the ? */
+    help.place(0.9657f, 0.215f, 0.02f);
     swtd::fitToScreen(*this);
     tips.setFinder([](juce::Component &c, juce::Point<int>) -> swtd::Found {
         if (auto *k = dynamic_cast<Knob *>(&c)) return k->tip();
@@ -991,7 +992,7 @@ void DreckEditor::setScaleFactor(float newScale)
 
 void DreckEditor::resized()
 {
-    help.place(0.955f, 0.215f, 0.02f);
+    help.place(0.9657f, 0.215f, 0.02f);
     const float s = (float)getWidth() / (float)DreckPanel::W;
     zoom.resized();
     if (!sized)

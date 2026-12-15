@@ -218,6 +218,36 @@ jobs:
             DRECKSCHLEUDER-*.tar.gz
             DRECKSCHLEUDER-*.pkg
 
+  # the Mac download as a player gets it, on an Apple Silicon Mac: VST3 loaded twice (pluginval), the AU (auval)
+  mac-load:
+    needs: [plan, build]
+    if: ${{ needs.plan.outputs.mac == 'true' && !inputs.only_mac }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DRECKSCHLEUDER-macOS
+      - name: load like a player
+        shell: bash
+        run: |
+          set -e
+          z=$(ls DRECKSCHLEUDER-*macOS.zip | head -1); ditto -x -k "$z" .
+          d=DRECKSCHLEUDER-macOS
+          uname -m; lipo -info "$d/DRECKSCHLEUDER.vst3/Contents/MacOS/DRECKSCHLEUDER"
+          codesign --verify --deep --strict "$d/DRECKSCHLEUDER.vst3"
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 10 -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          ditto -x -k pv.zip .
+          pv=pluginval.app/Contents/MacOS/pluginval
+          for start in 1 2; do echo "--- VST3, start $start"; $pv --strictness-level 5 --timeout-ms 300000 --validate "$d/DRECKSCHLEUDER.vst3"; done
+          if [ -d "$d/DRECKSCHLEUDER.component" ]; then
+            echo "--- AU"
+            mkdir -p ~/Library/Audio/Plug-Ins/Components
+            cp -R "$d/DRECKSCHLEUDER.component" ~/Library/Audio/Plug-Ins/Components/
+            killall -9 AudioComponentRegistrar 2>/dev/null || true
+            auval -v aufx Drck Swtd
+          fi
+
   # a release whose Mac build never got a Mac (GitHub's Macs of that kind all busy): the Mac again, on the other kind
   mac-fallback:
     needs: [plan, build]
