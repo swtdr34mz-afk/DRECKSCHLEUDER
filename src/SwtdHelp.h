@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <functional>
 #include <vector>
+#include "SwtdKofi.h"   /* (a copy of swtd-common's: the Ko-fi button) */
 
 namespace swtd {
 
@@ -378,56 +379,6 @@ private:
 /* ------------------------------------------------------------------------------------------------ the Ko-fi button --- */
 /* A small round button beside the "?" (HelpButton puts it there by itself): the coffee cup of the homepage in Ko-fi
    amber, a click opens ko-fi.com/swtdr34mz. Same size and ring as the "?". */
-class KofiButton : public juce::Component, public juce::SettableTooltipClient
-{
-public:
-    static constexpr const char *url = "https://ko-fi.com/swtdr34mz";
-    KofiButton()
-    {
-        setTooltip("KO-FI\nEverything stays free. A coffee helps keep it going.");
-        setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        setTitle("Ko-fi"); setDescription("Buy me a coffee on Ko-fi (opens the browser)");
-        setWantsKeyboardFocus(false);
-    }
-    void paint(juce::Graphics &g) override
-    {
-        const juce::Colour amber(0xffffb627);
-        auto r = getLocalBounds().toFloat().reduced(1.0f);
-        float d = juce::jmin(r.getWidth(), r.getHeight());
-        auto c = r.withSizeKeepingCentre(d, d);
-        if (over) { g.setColour(amber.withAlpha(0.22f)); g.fillEllipse(c.expanded(0.5f)); }
-        g.setColour(juce::Colour(0xff0b1012).withAlpha(over ? 1.0f : 0.85f)); g.fillEllipse(c.reduced(over ? 1.0f : 0.0f));
-        g.setColour(amber.withAlpha(over ? 1.0f : 0.8f)); g.drawEllipse(c.reduced(0.6f), 1.2f);
-        /* the homepage's cup (viewBox 16 x 14), centred, about half the button wide */
-        const float w = d * 0.52f, h = w * 14.0f / 16.0f;
-        auto box = c.withSizeKeepingCentre(w, h).translated(d * 0.02f, d * 0.02f);
-        auto tf = juce::AffineTransform::scale(w / 16.0f, h / 14.0f).translated(box.getX(), box.getY());
-        juce::Path cup;
-        cup.startNewSubPath(1, 3); cup.lineTo(12, 3); cup.lineTo(12, 8);
-        cup.quadraticTo(12, 12, 8, 12); cup.lineTo(5, 12); cup.quadraticTo(1, 12, 1, 8); cup.closeSubPath();
-        juce::Path handle;
-        handle.startNewSubPath(12, 4.5f); handle.lineTo(13.2f, 4.5f);
-        handle.quadraticTo(15.0f, 4.5f, 15.0f, 6.3f); handle.quadraticTo(15.0f, 8.1f, 13.2f, 8.1f); handle.lineTo(12, 8.1f);
-        juce::Path heart;
-        heart.startNewSubPath(6.5f, 9.6f); heart.lineTo(4.6f, 7.8f);
-        heart.quadraticTo(4.0f, 6.6f, 5.4f, 6.3f); heart.quadraticTo(6.2f, 6.2f, 6.5f, 6.9f);
-        heart.quadraticTo(6.8f, 6.2f, 7.6f, 6.3f); heart.quadraticTo(9.0f, 6.6f, 8.4f, 7.8f); heart.closeSubPath();
-        g.setColour(amber.withAlpha(over ? 1.0f : 0.9f));
-        g.fillPath(cup, tf);
-        g.strokePath(handle, juce::PathStrokeType(1.6f * w / 16.0f), tf);
-        g.setColour(juce::Colour(0xff0b1012));
-        g.fillPath(heart, tf);
-    }
-    void mouseEnter(const juce::MouseEvent &) override { over = true; repaint(); }
-    void mouseExit(const juce::MouseEvent &) override { over = false; repaint(); }
-    void mouseUp(const juce::MouseEvent &e) override
-    {
-        if (getLocalBounds().contains(e.getPosition()) && !e.mods.isPopupMenu()) juce::URL(url).launchInDefaultBrowser();
-    }
-private:
-    bool over = false;
-};
-
 class HelpButton : public juce::Component, public juce::SettableTooltipClient
 {
 public:
