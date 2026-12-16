@@ -695,7 +695,7 @@ void Panel::paint(juce::Graphics &g)
 {
     const float sc = pixelScale(g);
     if (bg.isNull() || (bgScale != sc && lastResize == 0.0)) {
-        bg = juce::Image(juce::Image::RGB, (int)std::lround(W * sc), (int)std::lround(H * sc), true);
+        bg = juce::Image(juce::Image::RGB, (int)std::lround(W * sc), (int)std::lround(H * sc), true, juce::SoftwareImageType());   /* (in memory: on Windows a GPU picture would not take the stripe written into its pixels) */
         juce::Graphics gg(bg);
         gg.addTransform(juce::AffineTransform::scale(sc));
         bgScale = sc;

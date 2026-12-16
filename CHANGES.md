@@ -1,6 +1,7 @@
 # Changes
 
 ## Unreleased
+- Fix: the yellow stripe with the name is printed on Windows too
 
 ## 1.1.2
 - Look: the Ko-fi cup has a rim now. <!-- no-announce -->
