@@ -245,7 +245,7 @@ jobs:
             mkdir -p ~/Library/Audio/Plug-Ins/Components
             cp -R "$d/DRECKSCHLEUDER.component" ~/Library/Audio/Plug-Ins/Components/
             killall -9 AudioComponentRegistrar 2>/dev/null || true
-            auval -v aufx Drck Swtd
+            auval -v aumf Drck Swtd
           fi
 
   # a release whose Mac build never got a Mac (GitHub's Macs of that kind all busy): the Mac again, on the other kind
