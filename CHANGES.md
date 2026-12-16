@@ -1,6 +1,8 @@
 # Changes
 
 ## Unreleased
+
+## 1.1.3
 - Fix: the yellow stripe with the name is printed on Windows too
 
 ## 1.1.2
