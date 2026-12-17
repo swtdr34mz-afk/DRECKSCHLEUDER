@@ -96,6 +96,19 @@ jobs:
         shell: bash
         run: cmake --build build --config Release --parallel 4
 
+      - name: no runtime DLLs (Windows)
+        # the plugin must not need MSVCP140/VCRUNTIME140: hosts that load an older copy (Ableton Live, Win10) fail to scan it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -property installationPath
+          $dumpbin = Get-ChildItem "$vs\VC\Tools\MSVC" -Recurse -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          $bin = Get-ChildItem build -Recurse -Filter *.vst3 -File | Where-Object { $_.FullName -match 'x86_64-win' } | Select-Object -First 1
+          $deps = & $dumpbin.FullName /dependents $bin.FullName | Out-String
+          Write-Host $deps
+          if ($deps -match '(?i)msvcp140|vcruntime140|api-ms-win-crt') { throw "plugin depends on the MSVC runtime DLLs" }
+
       - name: pluginval (Windows)
         # the plugin checked as a host would: loading, its parameters fuzzed, state saved and restored, the editor
         # opened, every buffer size and rate (Tracktion's pluginval, strictness 8)
