@@ -1,5 +1,5 @@
 # Automatic release. Pull requests write their notes under '## Unreleased' in CHANGES.md and leave the version alone.
-# After the merge into main this workflow: raises the version (patch; minor if a note carries [minor], major for
+# After the merge into main this workflow: raises the version (two numbers: 1.1, 1.2 ...; 2.0 for
 # [major] - the marker is removed), turns '## Unreleased' into '## <new>' under a fresh empty '## Unreleased', writes
 # the number into VERSION (or project(... VERSION) in CMakeLists.txt), commits that to main, makes the release v<new> with that section as its notes and starts
 # the build on the tag, which puts the downloads in; the website and the Discord post follow (notes with
@@ -52,13 +52,17 @@ jobs:
           vf, cm = pathlib.Path("VERSION"), pathlib.Path("CMakeLists.txt")
           pv = r"^(project\(\S+ VERSION )([0-9.]+)"
           cur = vf.read_text().strip() if vf.exists() else re.search(pv, cm.read_text(), re.M).group(2)
-          if os.environ["OUT"] == "no":
+          if cur in ("0.0.0", "0.0", "0"):
+              # the placeholder of a new repo is never a release: the first one is 1.0.0 ([major]) or 0.1.0
+              new = "1.0" if "[major]" in body else "0.1"
+          elif os.environ["OUT"] == "no":
               # VERSION raised by hand and not out yet: that number; its own section, if there is one, wins
               if re.search(r"^## " + re.escape(cur) + r"\s*$", t, re.M): raise SystemExit
               new = cur
           else:
-              a, b, c = ([int(x) for x in cur.split(".")] + [0, 0, 0])[:3]
-              new = f"{a+1}.0.0" if "[major]" in body else f"{a}.{b+1}.0" if "[minor]" in body else f"{a}.{b}.{c+1}"
+              # two numbers since 17.12.2026: 1.0.26 -> 1.1 -> 1.2 ...; [major] -> 2.0 ([minor] counts like any note)
+              a, b = ([int(x) for x in cur.split(".")] + [0, 0])[:2]
+              new = f"{a+1}.0" if "[major]" in body else f"{a}.{b+1}"
           body = re.sub(r"[ \t]*\[(major|minor)\]", "", body).strip("\n")
           ch.write_text(t[:m.start()] + f"## Unreleased\n\n## {new}\n{body}\n\n" + t[m.end():])
           if vf.exists(): vf.write_text(new + "\n")
@@ -72,8 +76,7 @@ jobs:
           done
           v=$(ver)
           [ -n "$v" ] || { echo "VERSION is empty"; exit 1; }
-          # (the placeholder of a new repo is never released: the first push of the workflows to main made a v0.0.0)
-          [ "$v" = "0.0.0" ] && { echo "0.0.0 is the placeholder - no release"; exit 0; }
+          case "$v" in 0.0.0|0.0|0) echo "VERSION is still the placeholder 0.0.0: no release"; exit 1;; esac
           if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is out already"; exit 0; fi
           awk -v v="$v" '$0 ~ "^## " { on = ($2 == v); next } on' CHANGES.md > notes.md || true
           [ -s notes.md ] || echo "Version $v" > notes.md
