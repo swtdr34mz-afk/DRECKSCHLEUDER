@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0
  * Copyright (C) 2026 swtdr34mz (DRECKSCHLEUDER) */
 #include "PluginEditor.h"
+#include "SwtdGesture.h"
 #include "SwtdMidiLearn.h"
 #include "SwtdPresets.h"
 #include "WindowMath.h"
@@ -87,7 +88,7 @@ public:
             return;
         startY = e.position.y;
         startV = prmp->getValue();
-        prmp->beginChangeGesture();
+        swtd::gestureBegin(prmp);
         panel.touch(index);
     }
     void mouseDrag(const juce::MouseEvent &e) override
@@ -105,14 +106,14 @@ public:
             return;
         }
         if (prmp)
-            prmp->endChangeGesture();
+            swtd::gestureEnd(prmp);
     }
     void mouseDoubleClick(const juce::MouseEvent &) override
     {
         if (prmp) {
-            prmp->beginChangeGesture();
+            swtd::gestureBegin(prmp);
             prmp->setValueNotifyingHost(prmp->getDefaultValue());
-            prmp->endChangeGesture();
+            swtd::gestureEnd(prmp);
             panel.touch(index);
         }
     }
@@ -120,9 +121,8 @@ public:
     {
         if (!prmp)
             return;
-        prmp->beginChangeGesture();
         prmp->setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, prmp->getValue() + w.deltaY * 0.05f));
-        prmp->endChangeGesture();
+        swtd::gestureTouch(this, prmp);
         panel.touch(index);
     }
     swtd::Found tip() const { return {prmp, index == PUSH ? juce::String("PUSH") : name}; }
@@ -158,9 +158,9 @@ public:
         if (hostMenu(*this, e, prmp) || !prmp)
             return;
         down = true;
-        prmp->beginChangeGesture();
+        swtd::gestureBegin(prmp);
         prmp->setValueNotifyingHost(index == COLLAPSE ? 1.0f : (prmp->getValue() > 0.5f ? 0.0f : 1.0f));
-        prmp->endChangeGesture();
+        swtd::gestureEnd(prmp);
         panel.touch(index);
         repaint();
     }
@@ -170,9 +170,9 @@ public:
             return;
         down = false;
         if (index == COLLAPSE && prmp) {
-            prmp->beginChangeGesture();
+            swtd::gestureBegin(prmp);
             prmp->setValueNotifyingHost(0.0f);
-            prmp->endChangeGesture();
+            swtd::gestureEnd(prmp);
         }
         repaint();
     }
@@ -271,7 +271,7 @@ public:
         if (e.mouseWasClicked() && !e.mods.isPopupMenu())
             panel.programMenu();
     }
-    void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override { go(w.deltaY > 0 ? 1 : -1); }
+    void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override { go(swtd::wheelSteps(this, w)); }
     void go(int k)
     {
         turn += 0.45f * (float)k;
@@ -307,9 +307,9 @@ public:
         if (!prmp)
             return;
         t = juce::jlimit(0, NTYPES - 1, t);
-        prmp->beginChangeGesture();
+        swtd::gestureBegin(prmp);
         prmp->setValueNotifyingHost(prmp->convertTo0to1((float)t));
-        prmp->endChangeGesture();
+        swtd::gestureEnd(prmp);
         panel.touch(TYPE);
     }
     void mouseDown(const juce::MouseEvent &e) override
@@ -343,7 +343,7 @@ public:
         }
         set(best >= 0 ? best : (current() + 1) % NTYPES);
     }
-    void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override { set(current() + (w.deltaY > 0 ? 1 : -1)); }
+    void mouseWheelMove(const juce::MouseEvent &, const juce::MouseWheelDetails &w) override { set(current() + (swtd::wheelSteps(this, w))); }
     swtd::Found tip() const { return {prmp, "TYPE"}; }
 
 private:
