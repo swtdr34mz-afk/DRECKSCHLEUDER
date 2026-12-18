@@ -134,24 +134,25 @@ R"SWTDPAGE(<!DOCTYPE html>
   if (!key) { document.getElementById("gate").classList.add("on"); return; }
   var $ = function (id) { return document.getElementById(id); };
   var layout = null, cur = 0, ctl = {}, values = {}, holdUntil = {}, pending = {}, timer = null;
-  var fails = 0, lastOk = 0, seq = Date.now() * 1000;
+  var fails = 0, lastOk = 0, seq = Date.now() * 1000, cid = Math.random().toString(36).slice(2, 10);
 
-  function api(path, params) {
 )SWTDPAGE",
-R"SWTDPAGE(    var q = "?k=" + encodeURIComponent(key);
+R"SWTDPAGE(  function api(path, params) {
+    var q = "?k=" + encodeURIComponent(key) + "&c=" + cid;
     for (var n in params) q += "&" + n + "=" + encodeURIComponent(params[n]);
     return fetch("/api/" + path + q, { cache: "no-store" });
+  }
+  function flush() {   // the waiting 35 ms packet goes out now (before a default or a hold, which must come after it)
+    if (timer) { clearTimeout(timer); timer = null; }
+    var p = pending; pending = {};
+    for (var i in p) api("set", { id: i, v: p[i].toFixed(4), s: ++seq });
   }
   function send(id, v) {
     pending[id] = v; holdUntil[id] = Date.now() + 700;
     if (timer) return;
-    timer = setTimeout(function () {
-      timer = null;
-      var p = pending; pending = {};
-      for (var i in p) api("set", { id: i, v: p[i].toFixed(4), s: ++seq });
-    }, 35);
+    timer = setTimeout(flush, 35);
   }
-  function cmd(a, id, v) { return api("cmd", { a: a, id: id || "", v: v || 0 }); }
+  function cmd(a, id, v) { if (a === "default") flush(); return api("cmd", { a: a, id: id || "", v: v || 0, s: ++seq }); }
   function clamp(v) { return Math.max(0, Math.min(1, v)); }
   function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.textContent = html; return e; }
 
@@ -237,11 +238,11 @@ R"SWTDPAGE(    var q = "?k=" + encodeURIComponent(key);
       b.classList.add("hit"); setTimeout(function () { b.classList.remove("hit"); }, 140);
       if (navigator.vibrate) navigator.vibrate(8);
       if (c.kind === "toggle") { var v = get(c.id) >= 0.5 ? 0 : 1; values[c.id] = [v, ""]; send(c.id, v); paint(c.id); }
-      else if (c.kind === "hold") { b.setPointerCapture(e.pointerId); b.classList.add("lit"); api("set", { id: c.id, v: 1 }); holdUntil[c.id] = Date.now() + 100000; }
+      else if (c.kind === "hold") { b.setPointerCapture(e.pointerId); b.classList.add("lit"); flush(); api("set", { id: c.id, v: 1, s: ++seq }); holdUntil[c.id] = Date.now() + 100000; }
       else cmd("act", c.id);
     });
     if (c.kind === "hold") {
-      var up = function () { if (holdUntil[c.id] > Date.now() + 1000) { api("set", { id: c.id, v: 0 }); holdUntil[c.id] = Date.now() + 500; b.classList.remove("lit"); } };
+      var up = function () { if (holdUntil[c.id] > Date.now() + 1000) { flush(); api("set", { id: c.id, v: 0, s: ++seq }); holdUntil[c.id] = Date.now() + 500; b.classList.remove("lit"); } };
       b.addEventListener("pointerup", up); b.addEventListener("pointercancel", up); b.addEventListener("lostpointercapture", up);
     }
     ctl[c.id] = { c: c, paint: function (v, t, lit) {
@@ -344,13 +345,13 @@ R"SWTDPAGE(    var q = "?k=" + encodeURIComponent(key);
                                           .map(function (c) { return { id: c.id, kind: c.kind, label: c.label }; }) };
       });
       if (!draft.length) draft = [{ title: "MAIN", items: [] }];
-      ecur = Math.min(cur, draft.length - 1);
+)SWTDPAGE",
+R"SWTDPAGE(      ecur = Math.min(cur, draft.length - 1);
       document.body.classList.add("editing"); window.scrollTo(0, 0);
       buildEdit();
     }).catch(function () { alert("Could not reach the plugin. Is the remote still on?"); });
   }
-)SWTDPAGE",
-R"SWTDPAGE(  function stopEdit() { document.body.classList.remove("editing"); $("sheet").classList.remove("on"); draft = null; }
+  function stopEdit() { document.body.classList.remove("editing"); $("sheet").classList.remove("on"); draft = null; }
   function whereIs(id) {
     for (var g = 0; g < draft.length; g++) for (var i = 0; i < draft[g].items.length; i++) if (draft[g].items[i].id === id) return [g, i];
     return null;
