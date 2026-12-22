@@ -1,6 +1,8 @@
 # Changes
 
 ## Unreleased
+- SCREAM: the highs going into the clip are tamed as intended again - a little smoother, less fizz
+- RODENT: the op-amp now loses its top end as the gain rises, like the original - a smoother top at high gain, less aliasing
 
 ## 1.4
 - Fix: knobs and the mouse wheel send the DAW one clean automation move each (no stuck touch, no jagged curve); trackpad scrolling no longer races; the phone remote keeps the order of quick moves. <!-- no-announce -->

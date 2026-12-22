@@ -13,3 +13,5 @@ add_executable(demo ${CMAKE_CURRENT_SOURCE_DIR}/../tools/demo/demo.cpp ${D}/engi
 target_include_directories(demo PRIVATE ${D} ${CMAKE_CURRENT_SOURCE_DIR})
 add_executable(measure measure.cpp ${D}/engine.cpp ${D}/presets.cpp)
 target_include_directories(measure PRIVATE ${D} ${CMAKE_CURRENT_SOURCE_DIR})
+add_executable(render render.cpp ${D}/engine.cpp ${D}/presets.cpp)
+target_include_directories(render PRIVATE ${D} ${CMAKE_CURRENT_SOURCE_DIR})
