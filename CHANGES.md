@@ -1,6 +1,8 @@
 # Changes
 
 ## Unreleased
+
+## 1.5
 - SCREAM: the highs going into the clip are tamed as intended again - a little smoother, less fizz
 - RODENT: the op-amp now loses its top end as the gain rises, like the original - a smoother top at high gain, less aliasing
 
