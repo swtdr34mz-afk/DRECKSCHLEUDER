@@ -248,7 +248,7 @@ template <int N> struct HalfBand {
 /* one channel's tape and drive, at four times the host's rate */
 struct Channel {
     Svf pre, de, bump, dip, warm, split, hump, focus;
-    OnePole hyst, hfLoss, lfCut, dc, preHp, ratLp, hfPre, hfPost;
+    OnePole hyst, hfLoss, lfCut, dc, preHp, ratLp, hfPre, hfPost, ratBw1, ratBw2;
     Svf subL1, subL2, subH1, subH2;   /* (a Linkwitz-Riley 4th-order split: two Butterworths each way) */
     WowLine wow;
     float wowPh = 0, flutPh = 0, wowRnd = 0, wowRndT = 0;
@@ -263,7 +263,7 @@ struct Channel {
         split.clear();
         hump.clear();
         focus.clear();
-        hyst.z = hfLoss.z = lfCut.z = dc.z = preHp.z = ratLp.z = hfPre.z = hfPost.z = 0;
+        hyst.z = hfLoss.z = lfCut.z = dc.z = preHp.z = ratLp.z = hfPre.z = hfPost.z = ratBw1.z = ratBw2.z = 0;
         subL1.clear();
         subL2.clear();
         subH1.clear();
@@ -495,7 +495,7 @@ struct Engine::Impl {
             if (duck < 0.02f || jump) {
                 type = want;
                 for (auto &c : ch) {
-                    c.preHp.z = c.ratLp.z = 0.0f;
+                    c.preHp.z = c.ratLp.z = c.ratBw1.z = c.ratBw2.z = 0.0f;
                     c.hump.clear();
                 }
                 duckT = 1.0f;
@@ -517,6 +517,11 @@ struct Engine::Impl {
             c.hump.set(humpHz[type], type == OD ? 0.9f : 0.75f, osr);
             c.preHp.set(preHz[type], osr);
             c.ratLp.set(logmap(p[TONE], 450.0f, 20000.0f), osr);   /* (RODENT: the FILTER) */
+            /* (RODENT: the op-amp's own bandwidth - the more gain, the earlier its highs fall away, so the top of a
+               full-gain RAT is smooth instead of fizzy; two poles, from 20 kHz at little gain to ~2.2 kHz at all of it) */
+            const float bw = clampf(1.4e6f / std::max(1.0f, gainT), 2200.0f, 20000.0f);
+            c.ratBw1.set(bw, osr);
+            c.ratBw2.set(bw * 1.6f, osr);
         }
 
         /* TONE: a tilt - the middle is open; left of it the highs roll off (down to 2.5 kHz), right of it a presence
@@ -557,7 +562,7 @@ struct Engine::Impl {
         widthNow = clampf(amt, 0.0f, 1.0f);
     }
 
-    /* one sample of one channel at 2x: tape, wow, drive */
+    /* one sample of one channel at 4x: tape, wow, drive */
     float runChannel(Channel &c, float in, float webW, int side, float apart)
     {
         /* the tape: pre-emphasis (the highs lifted before the tape, so they saturate first and come back softer), the
@@ -621,9 +626,10 @@ struct Engine::Impl {
             sub = c.subL2.lp;
             y = c.subH2.hp;
         }
-        const float yp = y - PRE * c.hfPre.hp(y);   /* (fewer highs into the clip: less fizz, less aliasing) */
         auto give = [&](float o) { return sub * (type == OD ? 0.8f : 1.0f) + o + POST * c.hfPost.hp(o); };
-        const float x = c.preHp.hp(yp);
+        /* fewer highs into the clip: less fizz, less aliasing (SCREAM does this on its own split below - each filter
+           runs once a sample, or its corner slides) */
+        const float x = type == SCREAMT ? 0.0f : c.preHp.hp(y - PRE * c.hfPre.hp(y));
         switch (type) {
         case OD: {   /* bass cut first, the mids focused, the feedback clip keeps a little of the clean */
             c.hump.run(x);
@@ -652,7 +658,8 @@ struct Engine::Impl {
             return give(o + focusG * c.focus.band());
         }
         case RODENT: {   /* lots of gain, a hard clip, then the FILTER */
-            const float o = (clipRat(gain * x + bias) - clipRat(bias)) * (REF / std::max(0.05f, clipRat(gain * REF)));
+            const float xb = c.ratBw2.lp(c.ratBw1.lp(x));
+            const float o = (clipRat(gain * xb + bias) - clipRat(bias)) * (REF / std::max(0.05f, clipRat(gain * REF)));
             const float f = c.ratLp.lp(o);
             c.focus.run(f);
             return give(f + focusG * c.focus.band());
