@@ -8,6 +8,7 @@
 #include <map>
 #include <thread>
 #include <vector>
+#include "../SwtdPicture.h"
 
 namespace sr_metal
 {
@@ -172,7 +173,7 @@ static juce::Image traceToggle(float sc, int position, int positions, int varian
 {
     const float WU = 40.0f, HU = 54.0f;                  /* the picture, in units; the switch at its centre */
     const int SW = juce::jmax(4, (int)std::ceil(WU * sc)), SH = juce::jmax(4, (int)std::ceil(HU * sc));
-    juce::Image img(juce::Image::ARGB, SW, SH, true);
+    juce::Image img = swtd::picture(juce::Image::ARGB, SW, SH, true);
     juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
     TgScene s;
     s.nutRot = 0.13f + 0.37f * (float)variant;
@@ -342,7 +343,7 @@ static juce::Image traceJack(float sc, int variant, juce::Colour panelUnder)
 {
     const float WU = 32.0f, HU = 32.0f;
     const int SW = juce::jmax(4, (int)std::ceil(WU * sc)), SH = juce::jmax(4, (int)std::ceil(HU * sc));
-    juce::Image img(juce::Image::ARGB, SW, SH, true);
+    juce::Image img = swtd::picture(juce::Image::ARGB, SW, SH, true);
     juce::Image::BitmapData bd(img, juce::Image::BitmapData::writeOnly);
     JkScene s;
     s.nutRot = 0.21f + 0.29f * (float)(variant % 5);
@@ -474,7 +475,7 @@ template <class MAP, class MAT>
 juce::Image traceSolid(float sc, float x0, float y0, float WU, float HU, float zTop, V3 panelCol, MAP map, MAT mat)
 {
     const int W = juce::jmax(4, (int)std::ceil(WU * sc)), H = juce::jmax(4, (int)std::ceil(HU * sc));
-    juce::Image img(juce::Image::ARGB, W, H, true);
+    juce::Image img = swtd::picture(juce::Image::ARGB, W, H, true);
     std::vector<juce::PixelARGB> px((size_t)W * (size_t)H);
     TgScene s;
     s.panel = panelCol;

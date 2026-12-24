@@ -10,6 +10,7 @@
 #include "ui/Metal.h"
 #include "BinaryData.h"
 #include <map>
+#include "SwtdPicture.h"
 
 using namespace drk;
 using Panel = DreckPanel;
@@ -743,7 +744,7 @@ void Panel::printStripe(juce::Graphics &g, float sc)
         return;
     const int iw = img->getWidth(), ih = img->getHeight();
     /* the masks: the band (and its two thin lines), the name, the scratches */
-    juce::Image band(juce::Image::SingleChannel, iw, ih, true), name(juce::Image::SingleChannel, iw, ih, true),
+    juce::Image band = swtd::picture(juce::Image::SingleChannel, iw, ih, true), name(juce::Image::SingleChannel, iw, ih, true),
         scr(juce::Image::SingleChannel, iw, ih, true);
     {
         juce::Graphics m(band);
@@ -915,7 +916,7 @@ void Panel::renderBackground(juce::Graphics &g)
         fb_art::screw(g, p, 7.0f, (juce::uint32)(p.x * 3 + p.y), true);
     /* the maker's tag, bottom right */
     {
-        auto tag = juce::ImageCache::getFromMemory(BinaryData::swtdr34mztag_png, BinaryData::swtdr34mztag_pngSize);
+        auto tag = swtd::soft(juce::ImageCache::getFromMemory(BinaryData::swtdr34mztag_png, BinaryData::swtdr34mztag_pngSize));
         if (tag.isValid()) {
             g.setOpacity(0.85f);
             g.drawImage(tag, juce::Rectangle<float>(1150, 812, 160, 38), juce::RectanglePlacement::centred);

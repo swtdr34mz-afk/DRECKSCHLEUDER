@@ -8,6 +8,7 @@
 #include <set>
 #include <thread>
 #include <atomic>
+#include "../SwtdPicture.h"
 
 namespace sui
 {
@@ -380,7 +381,7 @@ static juce::Image makeCoat(float sc)
     const int T = 512;
     Random rnd(7719);
     auto h = coatHeight(sc, rnd);
-    Image im(Image::ARGB, T, T, true);
+    Image im = swtd::picture(Image::ARGB, T, T, true);
     Image::BitmapData bd(im, Image::BitmapData::writeOnly);
     const float LX = 0.55f, LY = -0.68f, LZ = 0.48f, ln = std::sqrt(LX * LX + LY * LY + LZ * LZ);
     const float lx = LX / ln, ly = LY / ln, lz = LZ / ln, k = 0.9f;
@@ -417,7 +418,7 @@ static juce::Image makeGlint(float tileSc, int W, int H)
             nxs[(size_t)(y * T + x)] = -(h[(size_t)(y * T + (x + 1) % T)] - h[(size_t)(y * T + (x + T - 1) % T)]) * k;
             nys[(size_t)(y * T + x)] = -(h[(size_t)(((y + 1) % T) * T + x)] - h[(size_t)(((y + T - 1) % T) * T + x)]) * k;
         }
-    Image im(Image::ARGB, W, H, true);
+    Image im = swtd::picture(Image::ARGB, W, H, true);
     Image::BitmapData bd(im, Image::BitmapData::writeOnly);
     const float Wf = (float)W, Hf = (float)H;
     /* (the lamp: up left, a little in front, about half the sheet's width above it; the eye: in front, above the
