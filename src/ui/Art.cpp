@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <thread>
+#include "../SwtdPicture.h"
 
 using juce::Colour;
 using juce::Image;
@@ -134,7 +135,7 @@ Image groundMetal(int w, int h, float scale, Colour base, juce::uint32 seed, flo
                   const std::vector<juce::Rectangle<float>> &wear, const std::vector<Print> &prints)
 {
     const int W = (int)std::lround((float)w * scale), H = (int)std::lround((float)h * scale);
-    Image img(Image::ARGB, W, H, false);
+    Image img = swtd::picture(Image::ARGB, W, H, false);
     const float br = base.getFloatRed() * 255, bg = base.getFloatGreen() * 255, bb = base.getFloatBlue() * 255;
     /* the grinding: lines along x, long and short, deep and shallow */
     auto streak = [seed](float fx, float fy) {
@@ -186,7 +187,7 @@ Image groundMetal(int w, int h, float scale, Colour base, juce::uint32 seed, flo
 Image powderCoat(int w, int h, float scale, Colour base, juce::uint32 seed, float ox, float oy, const std::vector<Print> &prints)
 {
     const int W = (int)std::lround((float)w * scale), H = (int)std::lround((float)h * scale);
-    Image img(Image::ARGB, W, H, false);
+    Image img = swtd::picture(Image::ARGB, W, H, false);
     const float br = base.getFloatRed() * 255, bg = base.getFloatGreen() * 255, bb = base.getFloatBlue() * 255;
     auto peel = [seed](float fx, float fy) {
         return 0.55f * vnoise(fx * 1.3f, fy * 1.3f, seed) + 0.3f * vnoise(fx * 3.1f, fy * 3.1f, seed + 11) + 0.15f * vnoise(fx * 7.3f, fy * 7.3f, seed + 17);
@@ -222,7 +223,7 @@ Image powderCoat(int w, int h, float scale, Colour base, juce::uint32 seed, floa
 Image woodCheek(int w, int h, float scale, bool right, float ox)
 {
     const int W = (int)std::lround((float)w * scale), H = (int)std::lround((float)h * scale);
-    Image img(Image::ARGB, W, H, true);
+    Image img = swtd::picture(Image::ARGB, W, H, true);
     const juce::uint32 seed = right ? 0x0A11u : 0x0A12u;
     std::vector<juce::PixelARGB> px((size_t)W * (size_t)H);
     parallelRows(H, [&](int y0, int y1) {
@@ -313,8 +314,8 @@ KnobImages knob(float d, P2 at, juce::uint32 variant, float scale)
     const int S = (int)std::ceil(size * scale);
     KnobImages out;
     out.size = size;
-    out.body = Image(Image::ARGB, S, S, true);
-    out.gloss = Image(Image::ARGB, S, S, true);
+    out.body = swtd::picture(Image::ARGB, S, S, true);
+    out.gloss = swtd::picture(Image::ARGB, S, S, true);
     Lit L = litAt(at.x, at.y);
     /* the shadow on the panel: soft, away from the lamp */
     {
@@ -407,7 +408,7 @@ Image buttonCap(float d, P2 at, juce::uint32 variant, float scale)
     Rng rv(variant);
     const float size = d + 20.0f, R = d * 0.5f, C = size * 0.5f;
     const int S = (int)std::ceil(size * scale);
-    Image img(Image::ARGB, S, S, true);
+    Image img = swtd::picture(Image::ARGB, S, S, true);
     Lit L = litAt(at.x, at.y);
     {
         juce::Graphics g(img);
@@ -461,7 +462,7 @@ Image faderCap(P2 at, juce::uint32 variant, float scale)
     Rng rv(variant);
     const float W = 44, H = 34, CX = 22, CY = 15, A = 15.0f, Bh = 9.0f, RR = 2.5f;
     const int IW = (int)std::ceil(W * scale), IH = (int)std::ceil(H * scale);
-    Image img(Image::ARGB, IW, IH, true);
+    Image img = swtd::picture(Image::ARGB, IW, IH, true);
     {
         juce::Graphics g(img);
         g.addTransform(juce::AffineTransform::scale(scale));

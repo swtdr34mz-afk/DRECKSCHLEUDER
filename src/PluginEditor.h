@@ -11,6 +11,7 @@
 #include "TipsText.h"
 #include "ManualText.h"
 #include "ui/SaunaUi.h"
+#include "SwtdPicture.h"
 
 class DreckPanel : public juce::Component, private juce::Timer
 {
@@ -70,5 +71,6 @@ private:
     swtd::Tips tips{this, "dreckschleuder", kTips};
     swtd::ValueEntry values{this, tips};
     swtd::HelpButton help{"dreckschleuder"};
+    swtd::SoftWindow softWindow{*this};          /* Windows: drawn in software (SwtdPicture.h) */
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(DreckEditor)
 };
